@@ -1,0 +1,6 @@
+{
+  "name": "ERMS: Establishment & Registry Management System",
+  "description": "Centralized institutional governance system for digitizing documents, tracking file lifecycles, and enforcing strict RBAC for efficient record-keeping and compliance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

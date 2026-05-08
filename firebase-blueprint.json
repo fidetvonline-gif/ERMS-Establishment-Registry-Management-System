@@ -1,0 +1,88 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "System user with role-based access",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "REGISTRAR", "ESTABLISHMENT_OFFICER", "STAFF", "AUDITOR"] },
+        "teamId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "Team": {
+      "title": "Team",
+      "description": "Functional unit or department",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name"]
+    },
+    "File": {
+      "title": "File",
+      "description": "Document metadata and tracking information",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["ESTABLISHMENT", "REGISTRY"] },
+        "type": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "ownerId": { "type": "string" },
+        "teamId": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "ARCHIVED"] },
+        "version": { "type": "integer" },
+        "fileUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "ownerId", "status"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Record of system activities",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "action": { "type": "string" },
+        "resourceType": { "type": "string" },
+        "resourceId": { "type": "string" },
+        "details": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "action", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles and roles"
+    },
+    "/teams/{teamId}": {
+      "schema": "Team",
+      "description": "Departmental teams"
+    },
+    "/teams/{teamId}/members/{userId}": {
+      "schema": { "$ref": "User" },
+      "description": "Team membership"
+    },
+    "/files/{fileId}": {
+      "schema": "File",
+      "description": "Central file registry"
+    },
+    "/files/{fileId}/history/{logId}": {
+      "schema": "AuditLog",
+      "description": "File-specific lifecycle logs"
+    },
+    "/audit_logs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Global activity logs"
+    }
+  }
+}

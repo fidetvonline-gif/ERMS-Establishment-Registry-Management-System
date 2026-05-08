@@ -1,0 +1,120 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasRole(role) {
+      return isSignedIn() && getUserData().role == role;
+    }
+
+    function isAdmin() {
+      return hasRole('SUPER_ADMIN');
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // 1. Users Collection
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.uid == request.auth.uid 
+          && data.email == request.auth.token.email
+          && data.role in ['SUPER_ADMIN', 'REGISTRAR', 'ESTABLISHMENT_OFFICER', 'STAFF', 'AUDITOR']
+          && (data.keys().hasAll(['uid', 'email', 'role']) && data.keys().size() >= 3);
+      }
+
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      
+      // Users can only create their own profile, but admins must verify roles.
+      // Usually, role assignment is done via a separate admin process.
+      // To prevent self-assignment of SUPER_ADMIN on first login:
+      allow create: if isSignedIn() && userId == request.auth.uid && isValidUser(incoming()) && incoming().role == 'STAFF';
+      
+      // Admins can change roles
+      allow update: if isSignedIn() && (
+        (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'teamId'])) ||
+        isAdmin()
+      );
+    }
+
+    // 2. Teams
+    match /teams/{teamId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 3. Files
+    match /files/{fileId} {
+      function isValidFile(data) {
+        return data.name is string && data.name.size() <= 255
+          && data.category in ['ESTABLISHMENT', 'REGISTRY']
+          && data.status in ['PENDING', 'APPROVED', 'REJECTED', 'ARCHIVED']
+          && data.ownerId == request.auth.uid
+          && (data.keys().hasAll(['name', 'category', 'status', 'ownerId']) && data.keys().size() >= 4);
+      }
+
+      function isFileOwner() {
+        return existing().ownerId == request.auth.uid;
+      }
+
+      function isTeamMember() {
+        return existing().teamId == getUserData().teamId;
+      }
+
+      allow get: if isSignedIn() && (isFileOwner() || isTeamMember() || isAdmin() || hasRole('AUDITOR'));
+      allow list: if isSignedIn(); // Queries must filter by ownerId or teamId
+      
+      allow create: if isEmailVerified() && isValidFile(incoming()) && isValidId(fileId);
+      
+      allow update: if isEmailVerified() && (
+        // Owner can update metadata but not status/ownerId
+        (isFileOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'tags', 'updatedAt'])) ||
+        // Registrar/Establishment Officer can update status
+        ((hasRole('REGISTRAR') || hasRole('ESTABLISHMENT_OFFICER')) && 
+         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'currentPointer'])) ||
+        isAdmin()
+      );
+      
+      allow delete: if isAdmin();
+
+      // File history
+      match /history/{logId} {
+        allow read: if isSignedIn() && (isFileOwner() || isTeamMember() || isAdmin());
+        allow create: if isSignedIn(); // Usually written alongside file update
+      }
+    }
+
+    // 4. Audit Logs
+    match /audit_logs/{logId} {
+      allow read: if isAdmin() || hasRole('AUDITOR');
+      allow create: if isSignedIn();
+    }
+  }
+}
