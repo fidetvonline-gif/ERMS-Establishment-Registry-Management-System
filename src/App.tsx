@@ -27,7 +27,8 @@ import {
   ArrowRight,
   ShieldAlert,
   User,
-  Download
+  Download,
+  Folder
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useERMS, ERMSUser, ERMSFile, AuditLog, ERMSFileType, StaffRecord, ADMIN_EMAILS } from './hooks/useERMS';
@@ -69,18 +70,22 @@ const FILE_TYPE_LABELS: Record<ERMSFileType, string> = {
 
 export default function App() {
   const { 
-    user, allUsers, loading, files, staffProfiles, logs, 
+    user, allUsers, loading, files, staffProfiles, loadingStaff, logs, 
     login, signup, logout, uploadFile, updateFileStatus, 
-    activateUser, updateUserRole, updateUserTeam, createStaffProfile 
+    activateUser, updateUserRole, updateUserTeam, updateUserDepartment, preRegisterUser, createStaffProfile,
+    deleteStaffProfile
   } = useERMS();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [selectedStaff, setSelectedStaff] = useState<StaffRecord | null>(null);
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
+  const [isPersonnelModalOpen, setIsPersonnelModalOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadParentId, setUploadParentId] = useState<string | undefined>(undefined);
   const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [showVersionHistory, setShowVersionHistory] = useState<string | null>(null);
   const debouncedSearch = useDebounce(searchTerm, 300);
 
   // Robust check for Super Admin to bypass activation
@@ -107,6 +112,7 @@ export default function App() {
       u.displayName.toLowerCase().includes(term) ||
       u.email.toLowerCase().includes(term) ||
       u.role.toLowerCase().includes(term) ||
+      (u.department && u.department.toLowerCase().includes(term)) ||
       (u.teamId && u.teamId.toLowerCase().includes(term))
     );
   }, [allUsers, debouncedSearch]);
@@ -118,6 +124,12 @@ export default function App() {
         ...fileData,
         tags: ['Institutional', 'Verified', 'Active'],
       });
+      // Success feedback
+      const staffName = fileData.staffName ? ` for ${fileData.staffName}` : '';
+      alert(`SUCCESS: Resource "${fileData.name}" ingested successfully${staffName}. Registry indexing complete.`);
+    } catch (error: any) {
+      alert(`UPLOAD FAILED: ${error.message || 'Unknown database error'}`);
+      console.error(error);
     } finally {
       setIsUploading(false);
     }
@@ -393,6 +405,8 @@ export default function App() {
                 onActivate={activateUser}
                 onUpdateRole={updateUserRole}
                 onUpdateTeam={updateUserTeam}
+                onUpdateDepartment={updateUserDepartment}
+                onRegister={() => setIsPersonnelModalOpen(true)}
                 isAdmin={isSuperAdminEmail}
                 key="teams"
               />
@@ -400,22 +414,57 @@ export default function App() {
             {activeTab === 'staff' && (
               <StaffManagementView 
                 profiles={staffProfiles}
+                loading={loadingStaff}
+                searchTerm={debouncedSearch}
                 onSelectStaff={(s) => {
                   setSelectedStaff(s);
                   setActiveTab('staff_detail');
                 }}
                 onCreate={() => setIsStaffModalOpen(true)}
+                onDeleteStaff={async (id) => {
+                  if (confirm('SYSTEM OVERRIDE: Confirm permanent deletion of this personnel record. This action cannot be undone.')) {
+                    try {
+                      await deleteStaffProfile(id);
+                    } catch (err: any) {
+                      alert(`DELETION FAILED: ${err.message}`);
+                    }
+                  }
+                }}
+                userRole={user.role}
                 key="staff"
               />
             )}
             {activeTab === 'staff_detail' && selectedStaff && (
               <StaffDetailView 
                 staff={selectedStaff}
-                files={files.filter(f => f.staffId === selectedStaff.staffId)}
+                files={files.filter(f => 
+                  f.staffId && 
+                  selectedStaff.staffId && 
+                  f.staffId.trim().toLowerCase() === selectedStaff.staffId.trim().toLowerCase()
+                )}
                 onBack={() => setActiveTab('staff')}
-                onIngest={() => setIsUploading(true)}
+                onIngest={() => {
+                  setUploadParentId(undefined);
+                  setIsUploading(true);
+                }}
+                onUploadVersion={(parentId) => {
+                  setUploadParentId(parentId);
+                  setIsUploading(true);
+                }}
+                onViewHistory={(parentId) => setShowVersionHistory(parentId)}
                 onUpdateStatus={updateFileStatus}
                 onDownload={handleDownload}
+                onDeleteStaff={async (id) => {
+                  if (confirm('SYSTEM OVERRIDE: Confirm permanent deletion of this personnel record. This action cannot be undone.')) {
+                    try {
+                      await deleteStaffProfile(id);
+                      setActiveTab('staff');
+                      setSelectedStaff(null);
+                    } catch (err: any) {
+                      alert(`DELETION FAILED: ${err.message}`);
+                    }
+                  }
+                }}
                 userRole={user.role}
                 key="staff_detail"
               />
@@ -430,11 +479,25 @@ export default function App() {
         <AnimatePresence>
           {isUploading && (
             <IngestRecordModal 
-              onClose={() => setIsUploading(false)} 
+              onClose={() => {
+                setIsUploading(false);
+                setUploadParentId(undefined);
+              }} 
               onUpload={handleUpload}
               isProcessing={isAnalyzing}
               staffProfiles={staffProfiles}
               initialStaffId={selectedStaff?.staffId}
+              parentId={uploadParentId}
+            />
+          )}
+          {showVersionHistory && (
+            <VersionHistoryModal 
+              parentId={showVersionHistory}
+              files={files}
+              onClose={() => setShowVersionHistory(null)}
+              onDownload={handleDownload}
+              userRole={user.role}
+              onUpdateStatus={updateFileStatus}
             />
           )}
           {isStaffModalOpen && (
@@ -448,6 +511,20 @@ export default function App() {
                   const message = error.message || "Staff initialization failed. This ID may already exist or you lack Establishment Officer privileges.";
                   alert(`ERROR: ${message}`);
                   console.error(error);
+                }
+              }}
+            />
+          )}
+          {isPersonnelModalOpen && (
+            <PersonnelRegistrationModal 
+              onClose={() => setIsPersonnelModalOpen(false)}
+              onSubmit={async (data) => {
+                try {
+                  await preRegisterUser(data);
+                  setIsPersonnelModalOpen(false);
+                  alert(`SUCCESS: Profile for ${data.displayName} has been pre-registered. They can now sign up with ${data.email}.`);
+                } catch (error: any) {
+                  alert(`REGISTRATION FAILED: ${error.message}`);
                 }
               }}
             />
@@ -539,9 +616,12 @@ const SystemStaffView: React.FC<{
   onActivate: (uid: string, s: boolean) => void;
   onUpdateRole: (uid: string, role: ERMSUser['role']) => void;
   onUpdateTeam: (uid: string, team: string) => void;
+  onUpdateDepartment: (uid: string, dept: ERMSUser['department']) => void;
+  onRegister: () => void;
   isAdmin: boolean;
-}> = ({ users, onActivate, onUpdateRole, onUpdateTeam, isAdmin }) => {
+}> = ({ users, onActivate, onUpdateRole, onUpdateTeam, onUpdateDepartment, onRegister, isAdmin }) => {
   const ROLES: ERMSUser['role'][] = ['SUPER_ADMIN', 'REGISTRAR', 'ESTABLISHMENT_OFFICER', 'STAFF', 'AUDITOR'];
+  const DEPT_OPTIONS: ERMSUser['department'][] = ['ESTABLISHMENT', 'REGISTRY'];
 
   return (
     <motion.div 
@@ -552,8 +632,17 @@ const SystemStaffView: React.FC<{
       <div className="flex justify-between items-end border-b border-slate-200 pb-6">
         <div>
           <h2 className="text-3xl font-black tracking-tighter text-slate-900 uppercase">Functional Teams & Personnel</h2>
-          <p className="text-slate-500 font-medium text-sm mt-1">Management of authorized personnel, functional units and RBAC activation</p>
+          <p className="text-slate-500 font-medium text-sm mt-1">Management of authorized personnel, departments and RBAC activation</p>
         </div>
+        {isAdmin && (
+          <button 
+            onClick={onRegister}
+            className="bg-blue-600 text-white px-6 py-3 rounded-sm font-black text-xs uppercase tracking-widest hover:bg-blue-500 transition-all flex items-center gap-2 shadow-[8px_8px_0px_0px_rgba(37,99,235,0.1)] hover:shadow-none"
+          >
+            <Plus size={14} />
+            Register New Personnel
+          </button>
+        )}
       </div>
 
       <div className="bg-white border border-slate-200 overflow-hidden shadow-sm">
@@ -563,6 +652,7 @@ const SystemStaffView: React.FC<{
               <th className="px-8 py-4">Designation</th>
               <th className="px-8 py-4">Auth Channel</th>
               <th className="px-8 py-4">Institutional Role</th>
+              <th className="px-8 py-4">Department</th>
               <th className="px-8 py-4">Functional Unit</th>
               <th className="px-8 py-4">System Status</th>
               {isAdmin && <th className="px-8 py-4 text-right">Operations</th>}
@@ -571,7 +661,7 @@ const SystemStaffView: React.FC<{
           <tbody className="divide-y divide-slate-100">
             {users.length === 0 ? (
               <tr>
-                <td colSpan={isAdmin ? 6 : 5} className="px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest">
+                <td colSpan={isAdmin ? 7 : 6} className="px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest">
                   No personnel matching the current filters or no users registered
                 </td>
               </tr>
@@ -604,6 +694,24 @@ const SystemStaffView: React.FC<{
                     </select>
                   ) : (
                     <span className="text-[10px] font-black uppercase text-slate-700 bg-slate-100 px-2 py-0.5 rounded-sm">{u.role}</span>
+                  )}
+                </td>
+                <td className="px-8 py-5">
+                  {isAdmin && u.role !== 'SUPER_ADMIN' ? (
+                    <select 
+                      value={u.department || ''}
+                      onChange={(e) => onUpdateDepartment(u.uid, e.target.value as any)}
+                      className="text-[10px] font-black uppercase text-slate-700 bg-blue-50 px-2 py-1 rounded-sm border-none outline-none focus:ring-1 focus:ring-blue-400"
+                    >
+                      <option value="">Unassigned</option>
+                      {DEPT_OPTIONS.map(dept => (
+                        <option key={dept} value={dept}>{dept}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-[10px] font-black uppercase text-blue-700 bg-blue-50 px-2 py-0.5 rounded-sm">
+                      {u.department || 'GLOBAL'}
+                    </span>
                   )}
                 </td>
                 <td className="px-8 py-5">
@@ -663,35 +771,63 @@ const IngestRecordModal: React.FC<{
   isProcessing: boolean;
   staffProfiles: StaffRecord[];
   initialStaffId?: string;
-}> = ({ onClose, onUpload, isProcessing, staffProfiles, initialStaffId }) => {
+  parentId?: string;
+}> = ({ onClose, onUpload, isProcessing, staffProfiles, initialStaffId, parentId }) => {
   const [name, setName] = useState('');
   const [category, setCategory] = useState<'ESTABLISHMENT' | 'REGISTRY'>('ESTABLISHMENT');
   const [fileType, setFileType] = useState<ERMSFileType>('PERSONNEL');
   const [staffId, setStaffId] = useState(initialStaffId || '');
   const [classification, setClassification] = useState<'PERMANENT' | 'TEMPORARY' | 'CONFIDENTIAL'>('PERMANENT');
+  const [versionComment, setVersionComment] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // If parentId is provided, we're uploading a new version of an existing file
+  const isNewVersion = !!parentId;
+
+  // Sync staffId if initialStaffId changes (e.g. user opens modal from specific staff page)
+  useEffect(() => {
+    if (initialStaffId) {
+      setStaffId(initialStaffId);
+    }
+  }, [initialStaffId]);
 
   const selectedStaff = staffProfiles.find(s => s.staffId === staffId);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     
-    // In a real app, we'd upload the file to storage first to get a URL
-    // Here we'll simulate a download URL
-    const simulatedDownloadUrl = selectedFile 
-      ? URL.createObjectURL(selectedFile) 
-      : undefined;
+    setSubmitting(true);
+    try {
+      // In a real app, we'd upload the file to storage first to get a URL
+      // Here we'll simulate a download URL
+      const simulatedDownloadUrl = selectedFile 
+        ? URL.createObjectURL(selectedFile) 
+        : undefined;
 
-    await onUpload({ 
-      name, 
-      category, 
-      fileType, 
-      staffId, 
-      staffName: selectedStaff?.fullName,
-      classification,
-      downloadUrl: simulatedDownloadUrl,
-      version: 'v1'
-    });
+      await onUpload({ 
+        name: name || (selectedFile?.name) || FILE_TYPE_LABELS[fileType] || 'Unnamed Record', 
+        category, 
+        fileType, 
+        staffId, 
+        staffName: selectedStaff?.fullName,
+        classification,
+        downloadUrl: simulatedDownloadUrl,
+        parentId: parentId,
+        versionComment: versionComment
+      });
+      
+      // Clear local state
+      setName('');
+      setSelectedFile(null);
+      // Close the modal so they see the result immediately
+      onClose();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -704,8 +840,12 @@ const IngestRecordModal: React.FC<{
       >
         <div className="flex justify-between items-start mb-8">
           <div>
-            <h3 className="text-2xl font-black tracking-tighter uppercase leading-none">Record Ingestion</h3>
-            <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest mt-1">Institutional Data Capture Node</p>
+            <h3 className="text-2xl font-black tracking-tighter uppercase leading-none">
+              {isNewVersion ? 'Version Handshake' : 'Record Ingestion'}
+            </h3>
+            <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest mt-1">
+              {isNewVersion ? 'Updating existing metadata node' : 'Institutional Data Capture Node'}
+            </p>
           </div>
           <button onClick={onClose} className="p-1 hover:bg-slate-100 transition-colors">
             <X size={24} />
@@ -714,7 +854,7 @@ const IngestRecordModal: React.FC<{
 
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="grid grid-cols-2 gap-6">
-            <div className="space-y-1">
+            <div className={`space-y-1 ${isNewVersion ? 'opacity-50 pointer-events-none' : ''}`}>
               <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Target_Staff</label>
               <select 
                 value={staffId}
@@ -727,17 +867,34 @@ const IngestRecordModal: React.FC<{
                 ))}
               </select>
             </div>
-            <div className="space-y-1">
+            <div className={`space-y-1 ${isNewVersion ? 'opacity-50 pointer-events-none' : ''}`}>
               <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Record_Label</label>
-              <input 
-                type="text" 
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-                placeholder="e.g., Appointment Letter 2026"
-                className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono focus:border-slate-900 outline-none transition-all"
-              />
+              <select 
+                value={fileType}
+                onChange={(e) => {
+                  setFileType(e.target.value as any);
+                  if (!name) setName(FILE_TYPE_LABELS[e.target.value as ERMSFileType]);
+                }}
+                className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono focus:border-slate-900 outline-none transition-all appearance-none uppercase"
+              >
+                {Object.entries(FILE_TYPE_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
             </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">
+              {isNewVersion ? 'Version_Note' : 'Custom_File_Name (Optional)'}
+            </label>
+            <input 
+              type="text" 
+              value={isNewVersion ? versionComment : name}
+              onChange={(e) => isNewVersion ? setVersionComment(e.target.value) : setName(e.target.value)}
+              placeholder={isNewVersion ? "e.g., Updated signature / Corrected date" : "e.g., Appointment Letter 2026"}
+              className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono focus:border-slate-900 outline-none transition-all"
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-6">
@@ -750,19 +907,6 @@ const IngestRecordModal: React.FC<{
               >
                 <option value="ESTABLISHMENT">Establishment Office</option>
                 <option value="REGISTRY">Registry Records</option>
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Metadata_Type</label>
-              <select 
-                value={fileType}
-                onChange={(e) => setFileType(e.target.value as any)}
-                className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono focus:border-slate-900 outline-none transition-all appearance-none uppercase"
-              >
-                {Object.entries(FILE_TYPE_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
               </select>
             </div>
           </div>
@@ -825,11 +969,20 @@ const IngestRecordModal: React.FC<{
           </div>
 
           <button 
-            disabled={isProcessing || !staffId}
-            className="w-full bg-slate-900 text-white py-5 font-black text-xs uppercase tracking-[0.3em] hover:bg-slate-800 transition-all disabled:opacity-50 ring-offset-4 ring-offset-white focus:ring-2 focus:ring-slate-900 flex items-center justify-center gap-4"
+            disabled={submitting || isProcessing || !staffId}
+            className="w-full bg-slate-900 text-white py-5 font-black text-xs uppercase tracking-[0.3em] hover:bg-slate-800 transition-all disabled:opacity-50 ring-offset-4 ring-offset-white focus:ring-2 focus:ring-slate-900 flex items-center justify-center gap-4 shadow-[12px_12px_0px_0px_rgba(15,23,42,0.1)] active:shadow-none active:translate-x-[2px] active:translate-y-[2px]"
           >
-            {isProcessing ? 'SCANNING METADATA...' : 'EXECUTE INGESTION LOOP'}
-            {!isProcessing && <ArrowRight size={14} />}
+            {submitting || isProcessing ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                INDEXING METADATA...
+              </>
+            ) : (
+              <>
+                PROVISION RESOURCE TO REGISTRY
+                <ArrowRight size={14} />
+              </>
+            )}
           </button>
         </form>
       </motion.div>
@@ -839,9 +992,21 @@ const IngestRecordModal: React.FC<{
 
 const StaffManagementView: React.FC<{ 
   profiles: StaffRecord[]; 
+  loading: boolean;
+  searchTerm: string;
   onSelectStaff: (s: StaffRecord) => void;
   onCreate: () => void;
-}> = ({ profiles, onSelectStaff, onCreate }) => {
+  onDeleteStaff: (id: string) => void;
+  userRole: string;
+}> = ({ profiles, loading, searchTerm, onSelectStaff, onCreate, onDeleteStaff, userRole }) => {
+  const filtered = profiles.filter(p => {
+    if (!searchTerm) return true;
+    const term = searchTerm.toLowerCase();
+    return p.fullName.toLowerCase().includes(term) || 
+           p.staffId.toLowerCase().includes(term) ||
+           p.department.toLowerCase().includes(term);
+  });
+
   return (
     <motion.div 
       initial={{ opacity: 0, y: 10 }}
@@ -863,41 +1028,71 @@ const StaffManagementView: React.FC<{
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {profiles.length === 0 ? (
+        {loading ? (
+          Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="bg-white border-2 border-slate-100 p-6 animate-pulse">
+              <div className="w-12 h-12 bg-slate-100 mb-6" />
+              <div className="h-6 bg-slate-100 w-3/4 mb-4" />
+              <div className="h-4 bg-slate-50 w-1/2 mb-6" />
+              <div className="grid grid-cols-2 gap-4">
+                <div className="h-8 bg-slate-50" />
+                <div className="h-8 bg-slate-50" />
+              </div>
+            </div>
+          ))
+        ) : filtered.length === 0 ? (
           <div className="col-span-full py-20 text-center border-4 border-dashed border-slate-200 text-slate-300 font-black text-sm uppercase tracking-widest">
-            No staff records initialized. Access Establishment Protocol to begin.
+            {searchTerm ? `No staff matching "${searchTerm}"` : "No staff records initialized. Access Establishment Protocol to begin."}
           </div>
-        ) : profiles.map((p) => (
+        ) : filtered.map((p) => (
           <motion.div 
             key={p.id}
             whileHover={{ y: -5 }}
-            onClick={() => onSelectStaff(p)}
-            className="bg-white border-2 border-slate-900 p-6 cursor-pointer group shadow-[8px_8px_0px_0px_rgba(15,23,42,0.05)] hover:shadow-none transition-all"
+            className="bg-white border-2 border-slate-900 p-6 group shadow-[8px_8px_0px_0px_rgba(15,23,42,0.05)] hover:shadow-none transition-all relative overflow-hidden"
           >
             <div className="flex justify-between items-start mb-6">
-              <div className="w-12 h-12 bg-slate-100 flex items-center justify-center border border-slate-200 font-black text-slate-400 group-hover:bg-slate-900 group-hover:text-white transition-colors">
+              <div 
+                onClick={() => onSelectStaff(p)}
+                className="w-12 h-12 bg-slate-100 flex items-center justify-center border border-slate-200 font-black text-slate-400 group-hover:bg-slate-900 group-hover:text-white transition-colors cursor-pointer"
+              >
                 {p.fullName.charAt(0)}
               </div>
-              <span className="text-[10px] font-mono text-slate-400 bg-slate-50 px-2 py-1 border border-slate-100">{p.staffId}</span>
+              <div className="flex flex-col items-end gap-2">
+                <span className="text-[10px] font-mono text-slate-400 bg-slate-50 px-2 py-1 border border-slate-100">{p.staffId}</span>
+                {userRole === 'SUPER_ADMIN' && (
+                  <button 
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteStaff(p.id);
+                    }}
+                    className="p-1.5 bg-rose-50 text-rose-500 hover:bg-rose-500 hover:text-white transition-all shadow-sm"
+                    title="DELETE RECORD"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
             </div>
             
-            <h4 className="text-lg font-black tracking-tight text-slate-900 uppercase truncate mb-1">{p.fullName}</h4>
-            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-4 border-l-2 border-blue-500 pl-2">{p.position}</p>
-            
-            <div className="grid grid-cols-2 gap-4 text-[10px] font-mono mb-6">
-              <div>
-                <p className="text-slate-400 uppercase font-black text-[8px] tracking-widest mb-0.5">Department</p>
-                <p className="text-slate-700 italic">{p.department}</p>
+            <div onClick={() => onSelectStaff(p)} className="cursor-pointer">
+              <h4 className="text-lg font-black tracking-tight text-slate-900 uppercase truncate mb-1">{p.fullName}</h4>
+              <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-4 border-l-2 border-blue-500 pl-2">{p.position}</p>
+              
+              <div className="grid grid-cols-2 gap-4 text-[10px] font-mono mb-6">
+                <div>
+                  <p className="text-slate-400 uppercase font-black text-[8px] tracking-widest mb-0.5">Department</p>
+                  <p className="text-slate-700 italic truncate">{p.department}</p>
+                </div>
+                <div>
+                  <p className="text-slate-400 uppercase font-black text-[8px] tracking-widest mb-0.5">Rank</p>
+                  <p className="text-slate-700">{p.rank}</p>
+                </div>
               </div>
-              <div>
-                <p className="text-slate-400 uppercase font-black text-[8px] tracking-widest mb-0.5">Rank</p>
-                <p className="text-slate-700">{p.rank}</p>
-              </div>
-            </div>
 
-            <button className="w-full py-2 bg-slate-50 text-slate-400 text-[10px] font-black uppercase tracking-widest group-hover:bg-slate-900 group-hover:text-white transition-all flex items-center justify-center gap-2">
-              View Folder <ArrowRight size={12} />
-            </button>
+              <button className="w-full py-2 bg-slate-50 text-slate-400 text-[10px] font-black uppercase tracking-widest group-hover:bg-slate-900 group-hover:text-white transition-all flex items-center justify-center gap-2">
+                View Folder <ArrowRight size={12} />
+              </button>
+            </div>
           </motion.div>
         ))}
       </div>
@@ -984,6 +1179,7 @@ const StaffCreationModal: React.FC<{
     position: '',
     designation: '',
     dateOfAppointment: new Date().toISOString().split('T')[0],
+    dateOfBirth: '',
     phone: '',
     email: '',
     status: 'ACTIVE' as const
@@ -1151,12 +1347,43 @@ const StaffCreationModal: React.FC<{
                 className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono outline-none"
               />
             </div>
+            <div className="space-y-1">
+              <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Date_of_Birth</label>
+              <input 
+                type="date" 
+                value={formData.dateOfBirth}
+                onChange={(e) => setFormData({...formData, dateOfBirth: e.target.value})}
+                required
+                className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-6">
             <div className="space-y-1 opacity-50">
               <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Profile_Status</label>
               <div className="w-full bg-slate-100 border border-slate-200 p-4 text-xs font-mono text-slate-500 uppercase">
                 {formData.status}
               </div>
             </div>
+            {formData.dateOfAppointment && (
+              <div className="space-y-1 opacity-80">
+                <label className="text-[10px] font-black uppercase text-blue-400 tracking-widest pl-1">Predicted_Retirement (Est.)</label>
+                <div className="w-full bg-blue-50 border border-blue-100 p-4 text-xs font-mono text-blue-900 uppercase">
+                  {(() => {
+                    const tenure = new Date(formData.dateOfAppointment);
+                    tenure.setFullYear(tenure.getFullYear() + 35);
+                    let final = tenure;
+                    if (formData.dateOfBirth) {
+                      const age = new Date(formData.dateOfBirth);
+                      age.setFullYear(age.getFullYear() + 65);
+                      if (age < tenure) final = age;
+                    }
+                    return final.toISOString().split('T')[0];
+                  })()}
+                </div>
+              </div>
+            )}
           </div>
 
           <button 
@@ -1172,24 +1399,173 @@ const StaffCreationModal: React.FC<{
   );
 };
 
+const PersonnelRegistrationModal: React.FC<{ 
+  onClose: () => void; 
+  onSubmit: (data: { email: string, displayName: string, role: ERMSUser['role'], department?: ERMSUser['department'] }) => Promise<void>;
+}> = ({ onClose, onSubmit }) => {
+  const [formData, setFormData] = useState({
+    email: '',
+    displayName: '',
+    role: 'STAFF' as ERMSUser['role'],
+    department: '' as ERMSUser['department'] | ''
+  });
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      await onSubmit({
+        ...formData,
+        department: formData.department === '' ? undefined : formData.department as ERMSUser['department']
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const ROLES: ERMSUser['role'][] = ['SUPER_ADMIN', 'REGISTRAR', 'ESTABLISHMENT_OFFICER', 'STAFF', 'AUDITOR'];
+  const DEPT_OPTIONS: ERMSUser['department'][] = ['ESTABLISHMENT', 'REGISTRY'];
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+      <motion.div 
+        initial={{ opacity: 0, scale: 0.95, y: 20 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        className="bg-white border-4 border-slate-900 w-full max-w-lg p-8 shadow-[24px_24px_0px_0px_rgba(15,23,42,0.1)]"
+      >
+        <div className="flex justify-between items-start mb-8">
+          <div>
+            <h3 className="text-2xl font-black tracking-tighter uppercase leading-none">Pre-Register Personnel</h3>
+            <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest mt-1">Authorized User Provisioning</p>
+          </div>
+          <button onClick={onClose} className="p-1 hover:bg-slate-100 transition-colors">
+            <X size={24} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="space-y-1">
+            <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Name_Identifier</label>
+            <input 
+              type="text" 
+              value={formData.displayName}
+              onChange={(e) => setFormData({...formData, displayName: e.target.value})}
+              required
+              placeholder="e.g., John Adewale"
+              className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono outline-none focus:border-slate-900 transition-all"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Institutional_Email</label>
+            <input 
+              type="email" 
+              value={formData.email}
+              onChange={(e) => setFormData({...formData, email: e.target.value})}
+              required
+              placeholder="staff@node.erms"
+              className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono outline-none focus:border-slate-900 transition-all"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-6">
+            <div className="space-y-1">
+              <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">System_Role</label>
+              <select 
+                value={formData.role}
+                onChange={(e) => setFormData({...formData, role: e.target.value as any})}
+                required
+                className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono outline-none appearance-none"
+              >
+                {ROLES.map(role => (
+                  <option key={role} value={role}>{role.replace('_', ' ')}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Department_Node</label>
+              <select 
+                value={formData.department}
+                onChange={(e) => setFormData({...formData, department: e.target.value as any})}
+                className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono outline-none appearance-none"
+              >
+                <option value="">Unassigned</option>
+                {DEPT_OPTIONS.map(dept => (
+                  <option key={dept} value={dept}>{dept}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 p-4 font-mono text-[9px] uppercase tracking-widest text-slate-400 italic">
+            Note: Pre-registered users are automatically activated. They must sign up with the exact email address provided above to claim this profile and role.
+          </div>
+
+          <button 
+            disabled={loading}
+            className="w-full bg-slate-900 text-white py-5 font-black text-xs uppercase tracking-[0.3em] hover:bg-slate-800 transition-all flex items-center justify-center gap-4 shadow-[12px_12px_0px_0px_rgba(15,23,42,0.1)] active:shadow-none active:translate-x-[2px] active:translate-y-[2px]"
+          >
+            {loading ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                PROVISIONING...
+              </>
+            ) : (
+              <>
+                INITIALIZE USER PROFILE
+                <ArrowRight size={14} />
+              </>
+            )}
+          </button>
+        </form>
+      </motion.div>
+    </div>
+  );
+};
+
 const StaffDetailView: React.FC<{
   staff: StaffRecord;
   files: ERMSFile[];
   onBack: () => void;
   onIngest: () => void;
+  onUploadVersion: (parentId: string) => void;
+  onViewHistory: (parentId: string) => void;
   onUpdateStatus: (id: string, s: ERMSFile['status']) => void;
   onDownload: (file: ERMSFile) => void;
+  onDeleteStaff: (id: string) => void;
   userRole: string;
-}> = ({ staff, files, onBack, onIngest, onUpdateStatus, onDownload, userRole }) => {
-  const categories = [
-    { type: 'APPOINTMENT', label: 'Appointment Letters', icon: <FileText size={16} /> },
-    { type: 'PERSONNEL', label: 'Certificates', icon: <Building2 size={16} /> },
-    { type: 'PROMOTION', label: 'Promotion Records', icon: <ChevronRight size={16} /> },
-    { type: 'LEAVE', label: 'Leave Records', icon: <History size={16} /> },
-    { type: 'DISCIPLINE', label: 'Discipline Records', icon: <ShieldAlert size={16} /> },
-    { type: 'PENSION', label: 'Pension Records', icon: <ShieldCheck size={16} /> },
-    { type: 'TRAINING', label: 'Training Records', icon: <Users size={16} /> },
-  ];
+}> = ({ staff, files, onBack, onIngest, onUploadVersion, onViewHistory, onUpdateStatus, onDownload, onDeleteStaff, userRole }) => {
+  const [activeCategory, setActiveCategory] = useState<ERMSFileType | 'ALL'>('ALL');
+  
+  const categories = useMemo(() => {
+    // Default system categories to always show
+    const defaultCategories: ERMSFileType[] = ['APPOINTMENT', 'PERSONNEL', 'PROMOTION', 'LEAVE', 'DISCIPLINE', 'PENSION', 'TRAINING'];
+    // Plus any custom categories where files exist for this staff
+    const staffCategories = files.map(f => f.fileType).filter(Boolean);
+    const uniqueCategories = Array.from(new Set([...defaultCategories, ...staffCategories]));
+    
+    return uniqueCategories.map(type => ({
+      type,
+      label: FILE_TYPE_LABELS[type as ERMSFileType] || 'Standard Record',
+      icon: <Folder size={16} />
+    }));
+  }, [files]);
+
+  // For the main view, we only show the LATEST version of each file group (parent_id)
+  const latestFiles = useMemo(() => {
+    const map = new Map<string, ERMSFile>();
+    files.forEach(f => {
+      const pid = (f.parentId && f.parentId.trim() !== '') ? f.parentId : f.id;
+      const existing = map.get(pid);
+      if (!existing || new Date(f.createdAt) > new Date(existing.createdAt)) {
+        map.set(pid, f);
+      }
+    });
+    return Array.from(map.values());
+  }, [files]);
+
+  const displayedFiles = latestFiles.filter(f => activeCategory === 'ALL' || f.fileType === activeCategory);
 
   return (
     <motion.div 
@@ -1211,6 +1587,21 @@ const StaffDetailView: React.FC<{
               <span className="text-[10px] font-mono text-slate-500 bg-white border border-slate-200 px-2 py-0.5">{staff.staffId}</span>
               <span className="text-slate-400 font-medium text-sm">• {staff.designation || staff.position}</span>
               <span className="text-slate-400 font-medium text-sm">• {staff.department}</span>
+              {staff.dateOfBirth && (
+                <span className="text-slate-400 font-medium text-sm">• DOB: {staff.dateOfBirth}</span>
+              )}
+              {staff.retirementDate && (
+                <span className="text-blue-600 font-black text-sm bg-blue-50 px-2 py-0.5 rounded-sm ring-1 ring-blue-100">RETIREMENT: {staff.retirementDate}</span>
+              )}
+              {userRole === 'SUPER_ADMIN' && (
+                <button 
+                  onClick={() => onDeleteStaff(staff.id)}
+                  className="text-rose-500 hover:text-rose-700 p-1 transition-colors"
+                  title="DELETE RECORD"
+                >
+                  <X size={16} />
+                </button>
+              )}
             </div>
             <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 bg-slate-900 text-[9px] font-mono text-slate-100 uppercase tracking-widest">
               <Building2 size={10} />
@@ -1230,18 +1621,30 @@ const StaffDetailView: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
         <div className="space-y-2 lg:col-span-1">
           <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-400 mb-4 px-2">Logical Storage Tree</p>
+          <div 
+            onClick={() => setActiveCategory('ALL')}
+            className={`flex items-center justify-between p-4 cursor-pointer transition-colors border ${activeCategory === 'ALL' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-100 hover:bg-slate-50 text-slate-700'}`}
+          >
+            <div className="flex items-center gap-3">
+              <LogOut size={16} className={activeCategory === 'ALL' ? 'text-blue-400' : 'text-slate-400'} />
+              <span className="text-[11px] font-bold uppercase tracking-tight">Show All Records</span>
+            </div>
+            <span className={`text-[10px] font-black font-mono ${activeCategory === 'ALL' ? 'text-blue-400' : 'text-slate-400'}`}>[{files.length}]</span>
+          </div>
           {categories.map((cat) => {
             const count = files.filter(f => f.fileType === cat.type).length;
+            const isActive = activeCategory === cat.type;
             return (
               <div 
                 key={cat.type}
-                className="flex items-center justify-between p-4 bg-white border border-slate-100 hover:bg-slate-50 cursor-pointer transition-colors"
+                onClick={() => setActiveCategory(cat.type as any)}
+                className={`flex items-center justify-between p-4 cursor-pointer transition-colors border ${isActive ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-100 hover:bg-slate-50 text-slate-700'}`}
               >
                 <div className="flex items-center gap-3">
-                  <div className="text-blue-500">{cat.icon}</div>
-                  <span className="text-[11px] font-bold text-slate-700 uppercase tracking-tight">{cat.label}</span>
+                  <div className={isActive ? 'text-blue-400' : 'text-blue-500'}>{cat.icon}</div>
+                  <span className="text-[11px] font-bold uppercase tracking-tight">{cat.label}</span>
                 </div>
-                <span className="text-[10px] font-black text-slate-400 font-mono">[{count}]</span>
+                <span className={`text-[10px] font-black font-mono ${isActive ? 'text-blue-400' : 'text-slate-400'}`}>[{count}]</span>
               </div>
             );
           })}
@@ -1265,13 +1668,13 @@ const StaffDetailView: React.FC<{
             </div>
             
             <div className="space-y-4">
-              {files.length === 0 ? (
+              {displayedFiles.length === 0 ? (
                 <div className="py-20 flex flex-col items-center justify-center border-2 border-dashed border-slate-200 bg-slate-50/50">
                   <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center text-slate-300 mb-4 border border-slate-100 italic font-black text-2xl">
                     !
                   </div>
                   <p className="text-slate-400 font-black italic text-xs uppercase tracking-[0.25em] mb-6">
-                    Registry empty for this Staff ID
+                    {activeCategory === 'ALL' ? 'Registry empty for this Staff ID' : `No records found in category: ${activeCategory}`}
                   </p>
                   <button 
                     onClick={onIngest}
@@ -1281,11 +1684,11 @@ const StaffDetailView: React.FC<{
                     Begin Digital Ingestion
                   </button>
                 </div>
-              ) : files.map((file) => (
+              ) : displayedFiles.map((file) => (
                 <div key={file.id} className="flex items-center justify-between p-5 bg-slate-50 border border-slate-200 hover:border-slate-400 transition-all group">
                   <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 bg-white flex items-center justify-center border border-slate-200 text-slate-400 group-hover:bg-slate-900 group-hover:text-white transition-all">
-                      <FileText size={18} />
+                    <div className="w-10 h-10 bg-white flex items-center justify-center border border-slate-200 text-slate-400 group-hover:bg-slate-900 group-hover:text-white transition-all text-xs font-black">
+                      {file.fileType.charAt(0)}
                     </div>
                     <div>
                       <p className="text-[11px] font-black text-slate-900 uppercase tracking-tight">{file.name}</p>
@@ -1293,38 +1696,54 @@ const StaffDetailView: React.FC<{
                         <span className="text-[8px] font-black bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded-sm uppercase tracking-widest">{file.classification}</span>
                         <span className="text-[9px] font-mono text-slate-400">{new Date(file.createdAt).toLocaleDateString()}</span>
                         <span className="text-[9px] font-black text-slate-300">• {file.version}</span>
+                        <span className="text-[8px] font-mono text-blue-500 bg-blue-50 px-1 border border-blue-100">SID: {file.staffId}</span>
                       </div>
                     </div>
                   </div>
-                  
-                  <div className="flex items-center gap-4">
-                    <div className={`px-3 py-1 rounded-sm text-[9px] font-black uppercase tracking-widest ${
-                      file.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-700' : 
-                      file.status === 'PENDING' ? 'bg-amber-100 text-amber-600 animate-pulse' : 'bg-slate-100 text-slate-500'
-                    }`}>
-                      {file.status}
-                    </div>
-                    
-                    {file.status === 'PENDING' && (userRole === 'ESTABLISHMENT_OFFICER' || userRole === 'SUPER_ADMIN') && (
-                      <div className="flex gap-1">
-                        <button onClick={() => onUpdateStatus(file.id, 'APPROVED')} className="p-2 bg-emerald-600 text-white rounded-sm hover:bg-emerald-700 transition-all active:scale-95">
-                          <Check size={14} />
+                           <div className="flex items-center gap-4">
+                      <div className={`px-3 py-1 rounded-sm text-[9px] font-black uppercase tracking-widest ${
+                        file.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-700' : 
+                        file.status === 'PENDING' ? 'bg-amber-100 text-amber-600 animate-pulse' : 'bg-slate-100 text-slate-500'
+                      }`}>
+                        {file.status}
+                      </div>
+                      
+                      <div className="flex gap-2">
+                        <button 
+                          onClick={() => onUploadVersion(file.parentId || file.id)}
+                          className="p-2 border border-blue-200 text-blue-500 hover:bg-blue-500 hover:text-white transition-all shadow-sm"
+                          title="Upload New Version"
+                        >
+                          <Plus size={14} />
+                        </button>
+                        <button 
+                          onClick={() => onViewHistory(file.parentId || file.id)}
+                          className="p-2 border border-slate-200 text-slate-500 hover:bg-slate-900 hover:text-white transition-all shadow-sm"
+                          title="View Version History"
+                        >
+                          <History size={14} />
                         </button>
                       </div>
-                    )}
-                    
-                    <button 
-                      onClick={() => onDownload(file)}
-                      className="p-2 text-slate-400 hover:text-slate-900 transition-colors"
-                      title="Download Resource"
-                    >
-                      <Download size={18} />
-                    </button>
-                    
-                    <button className="p-2 text-slate-300 hover:text-slate-900 transition-colors">
-                      <ArrowRight size={18} />
-                    </button>
-                  </div>
+
+                      {file.status === 'PENDING' && (userRole === 'REGISTRAR' || userRole === 'ESTABLISHMENT_OFFICER' || userRole === 'SUPER_ADMIN') && (
+                        <div className="flex gap-1">
+                          <button onClick={() => onUpdateStatus(file.id, 'APPROVED')} className="p-2 bg-emerald-600 text-white rounded-sm hover:bg-emerald-700 transition-all active:scale-95 shadow-sm" title="Approve Record">
+                            <Check size={14} />
+                          </button>
+                          <button onClick={() => onUpdateStatus(file.id, 'REJECTED')} className="p-2 bg-rose-600 text-white rounded-sm hover:bg-rose-700 transition-all active:scale-95 shadow-sm" title="Reject Record">
+                            <X size={14} />
+                          </button>
+                        </div>
+                      )}
+                      
+                      <button 
+                        onClick={() => onDownload(file)}
+                        className="px-4 py-2 bg-white border border-slate-200 text-slate-700 font-black text-[9px] uppercase tracking-widest hover:bg-slate-900 hover:text-white transition-all flex items-center gap-2 shadow-sm"
+                      >
+                        <Download size={12} />
+                        Download
+                      </button>
+                    </div>
                 </div>
               ))}
             </div>
@@ -1370,6 +1789,84 @@ const StaffDetailView: React.FC<{
     </motion.div>
   );
 };
+const VersionHistoryModal: React.FC<{
+  parentId: string;
+  files: ERMSFile[];
+  onClose: () => void;
+  onDownload: (f: ERMSFile) => void;
+  userRole: string;
+  onUpdateStatus: (id: string, s: ERMSFile['status']) => void;
+}> = ({ parentId, files, onClose, onDownload, userRole, onUpdateStatus }) => {
+  const versions = useMemo(() => {
+    return files
+      .filter(f => f.parentId === parentId || f.id === parentId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [files, parentId]);
+
+  const baseFile = versions[versions.length - 1];
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+      <motion.div 
+        initial={{ opacity: 0, scale: 0.95, y: 20 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        className="bg-white border-4 border-slate-900 w-full max-w-2xl shadow-[24px_24px_0px_0px_rgba(15,23,42,0.1)] p-8 overflow-y-auto max-h-[90vh]"
+      >
+        <div className="flex justify-between items-start mb-8">
+          <div>
+            <h3 className="text-2xl font-black tracking-tighter uppercase leading-none">Version History</h3>
+            <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest mt-1">
+              Audit Trail for Resource: {baseFile?.name}
+            </p>
+          </div>
+          <button onClick={onClose} className="p-1 hover:bg-slate-100 transition-colors">
+            <X size={24} />
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          {versions.map((file, idx) => (
+            <div key={file.id} className={`p-4 border ${idx === 0 ? 'bg-blue-50 border-blue-200' : 'bg-slate-50 border-slate-200'}`}>
+              <div className="flex justify-between items-start">
+                <div className="flex gap-4">
+                  <div className={`w-8 h-8 flex items-center justify-center text-xs font-black ${idx === 0 ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-500'}`}>
+                    {file.version}
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-black uppercase tracking-tight">{file.versionComment || 'Standard Version Ingestion'}</p>
+                    <p className="text-[9px] text-slate-400 font-mono mt-1">Timestamp: {new Date(file.createdAt).toLocaleString()}</p>
+                    {file.status && (
+                       <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded-sm mt-2 inline-block ${
+                        file.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-600'
+                       }`}>
+                         {file.status}
+                       </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {file.status === 'PENDING' && (userRole === 'REGISTRAR' || userRole === 'ESTABLISHMENT_OFFICER' || userRole === 'SUPER_ADMIN') && (
+                    <div className="flex gap-1">
+                      <button onClick={() => onUpdateStatus(file.id, 'APPROVED')} className="p-1 bg-emerald-600 text-white rounded-sm hover:bg-emerald-700 transition-all text-[8px] font-black uppercase px-2">Approve</button>
+                      <button onClick={() => onUpdateStatus(file.id, 'REJECTED')} className="p-1 bg-rose-600 text-white rounded-sm hover:bg-rose-700 transition-all text-[8px] font-black uppercase px-2">Reject</button>
+                    </div>
+                  )}
+                  <button 
+                    onClick={() => onDownload(file)}
+                    className="p-2 bg-white border border-slate-200 hover:bg-slate-900 hover:text-white transition-all shadow-sm"
+                  >
+                    <Download size={14} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </motion.div>
+    </div>
+  );
+};
+
 const LoadingScreen: React.FC = () => (
   <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center font-sans border-8 border-slate-900">
     <div className="flex flex-col items-center gap-4">
@@ -1639,9 +2136,9 @@ const DashboardView: React.FC<{
                 ) : logs.map((log) => (
                   <tr key={log.id} className="hover:bg-slate-50 transition-colors group cursor-pointer border-l-2 border-transparent hover:border-blue-500">
                     <td className="px-6 py-4">
-                      <span className="text-[11px] font-black text-slate-700 tracking-tight">ERMS-{log.resource_id.slice(0, 6).toUpperCase()}</span>
+                      <span className="text-[11px] font-black text-slate-700 tracking-tight">ERMS-{log.resourceId?.slice(0, 6).toUpperCase() || 'REF'}</span>
                     </td>
-                    <td className="px-6 py-4 text-[10px] uppercase font-bold text-slate-500">{log.user_name}</td>
+                    <td className="px-6 py-4 text-[10px] uppercase font-bold text-slate-500">{log.userName}</td>
                     <td className="px-6 py-4">
                       <span className="px-2 py-0.5 rounded-sm bg-slate-100 text-slate-600 text-[9px] font-black uppercase">{log.action.replace('_', ' ')}</span>
                     </td>
@@ -1811,6 +2308,7 @@ const DocumentsView: React.FC<{
               <tr className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase border-b border-slate-200">
                 <th className="px-8 py-4 font-black tracking-widest">Reference ID / Label</th>
                 <th className="px-8 py-4 font-black tracking-widest">Classification</th>
+                <th className="px-8 py-4 font-black tracking-widest text-center">Personnel ID</th>
                 <th className="px-8 py-4 font-black tracking-widest text-center">Governance State</th>
                 <th className="px-8 py-4 font-black tracking-widest">Custodian Node</th>
                 <th className="px-8 py-4 font-black tracking-widest text-right">Direct Control</th>
@@ -1847,6 +2345,11 @@ const DocumentsView: React.FC<{
                     </div>
                   </td>
                   <td className="px-8 py-5 text-center">
+                    <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-2 py-1 border border-slate-200">
+                      {file.staffId || 'GENERAL'}
+                    </span>
+                  </td>
+                  <td className="px-8 py-5 text-center">
                     <div className="inline-flex items-center gap-2 justify-center">
                       <div className={`w-1.5 h-1.5 rounded-full ${
                         file.status === 'APPROVED' ? 'bg-emerald-500' : 
@@ -1872,16 +2375,18 @@ const DocumentsView: React.FC<{
                     <div className="flex items-center justify-end gap-2">
                       <button 
                         onClick={() => onDownload(file)}
-                        className="p-1.5 bg-slate-100 text-slate-500 rounded-sm hover:bg-slate-900 hover:text-white transition-all shadow-sm"
+                        className="px-3 py-1.5 bg-slate-100 text-slate-500 font-black text-[9px] uppercase tracking-widest rounded-sm hover:bg-slate-900 hover:text-white transition-all shadow-sm flex items-center gap-2"
                         title="Download Document"
                       >
-                        <Download size={14} />
+                        <Download size={12} />
+                        Download
                       </button>
                       {file.status === 'PENDING' && (userRole === 'REGISTRAR' || userRole === 'ESTABLISHMENT_OFFICER' || userRole === 'SUPER_ADMIN') && (
                         <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button 
                             onClick={() => onUpdateStatus(file.id, 'APPROVED')}
                             className="bg-emerald-600 text-white p-1.5 rounded-sm hover:bg-emerald-700 shadow-sm transition-transform active:scale-90"
+                            title="Approve Record"
                           >
                             <Check size={14} />
                           </button>

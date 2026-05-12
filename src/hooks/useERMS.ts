@@ -12,6 +12,7 @@ export interface ERMSUser {
   email: string;
   displayName: string;
   role: 'SUPER_ADMIN' | 'REGISTRAR' | 'ESTABLISHMENT_OFFICER' | 'STAFF' | 'AUDITOR';
+  department?: 'ESTABLISHMENT' | 'REGISTRY';
   isActive: boolean;
   teamId?: string;
   createdAt: string;
@@ -21,6 +22,7 @@ export interface ERMSFile {
   id: string;
   name: string;
   category: 'ESTABLISHMENT' | 'REGISTRY';
+  department?: string;
   fileType: ERMSFileType;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'ARCHIVED';
   ownerId: string;
@@ -28,6 +30,8 @@ export interface ERMSFile {
   staffName?: string;
   classification?: 'PERMANENT' | 'TEMPORARY' | 'CONFIDENTIAL';
   version?: string;
+  parentId?: string;
+  versionComment?: string;
   tags: string[];
   metadata?: any;
   downloadUrl?: string;
@@ -44,6 +48,8 @@ export interface StaffRecord {
   position: string;
   designation: string;
   dateOfAppointment: string;
+  dateOfBirth?: string;
+  retirementDate?: string;
   phone: string;
   email: string;
   status: 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE' | 'RETIRED';
@@ -67,6 +73,7 @@ export function useERMS() {
   const [user, setUser] = useState<ERMSUser | null>(null);
   const [allUsers, setAllUsers] = useState<ERMSUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingStaff, setLoadingStaff] = useState(false);
   const [files, setFiles] = useState<ERMSFile[]>([]);
   const [staffProfiles, setStaffProfiles] = useState<StaffRecord[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -83,6 +90,7 @@ export function useERMS() {
       email: email,
       displayName: data.displayName || data.display_name || email.split('@')[0] || 'User',
       role: isOwnerByEmail ? 'SUPER_ADMIN' : (data.role || 'STAFF'),
+      department: data.department,
       isActive: isOwnerByEmail ? true : (data.isActive !== undefined ? data.isActive : (data.is_active !== undefined ? data.is_active : false)),
       teamId: data.teamId || data.team_id,
       createdAt: data.createdAt || data.created_at || new Date().toISOString()
@@ -93,13 +101,16 @@ export function useERMS() {
     id: data.id,
     name: data.name,
     category: data.category,
+    department: data.department,
     fileType: data.fileType || data.file_type,
     status: data.status,
     ownerId: data.ownerId || data.owner_id,
     staffId: data.staffId || data.staff_id,
     staffName: data.staffName || data.staff_name,
-    classification: data.classification,
+    classification: data.classification || data.metadata?.classification,
     version: data.version,
+    parentId: data.parentId || data.parent_id,
+    versionComment: data.versionComment || data.version_comment,
     tags: data.tags || [],
     metadata: data.metadata,
     downloadUrl: data.downloadUrl || data.download_url,
@@ -116,6 +127,8 @@ export function useERMS() {
     position: data.position,
     designation: data.designation,
     dateOfAppointment: data.dateOfAppointment || data.date_of_appointment,
+    dateOfBirth: data.dateOfBirth || data.date_of_birth,
+    retirementDate: data.retirementDate || data.retirement_date,
     phone: data.phone,
     email: data.email,
     status: data.status,
@@ -163,30 +176,61 @@ export function useERMS() {
 
   const fetchProfile = async (uid: string) => {
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('profiles')
         .select('*')
         .eq('uid', uid)
         .single();
 
       if (error && error.code === 'PGRST116') {
-        // Profile doesn't exist, create it (default to STAFF)
+        // Profile doesn't exist by UID, check if pre-registered by email
         const { data: userData } = await supabase.auth.getUser();
         const userEmail = (userData.user?.email || '').toLowerCase();
-        const isOwner = ADMIN_EMAILS.some(e => e.toLowerCase() === userEmail);
 
-        const newProfile = {
-          uid,
-          email: userEmail,
-          display_name: userData.user?.user_metadata?.displayName || userEmail.split('@')[0] || 'New User',
-          role: isOwner ? 'SUPER_ADMIN' : 'STAFF',
-          is_active: isOwner ? true : false,
-          created_at: new Date().toISOString()
-        };
-        
-        await supabase.from('profiles').insert([newProfile]);
-        setUser(mapDataToUser(newProfile));
-      } else if (data) {
+        const { data: existingProfile } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('email', userEmail)
+          .is('uid', null)
+          .maybeSingle();
+
+        if (existingProfile) {
+          // Claim existing profile
+          const { data: updatedProfile, error: claimError } = await supabase
+            .from('profiles')
+            .update({ uid })
+            .eq('id', existingProfile.id)
+            .select()
+            .single();
+          
+          if (!claimError && updatedProfile) {
+            data = updatedProfile;
+            error = null;
+          }
+        }
+
+        if (!data) {
+          // Still no profile, create new one
+          const isOwner = ADMIN_EMAILS.some(e => e.toLowerCase() === userEmail);
+
+          const newProfile = {
+            uid,
+            email: userEmail,
+            display_name: userData.user?.user_metadata?.displayName || userEmail.split('@')[0] || 'New User',
+            role: isOwner ? 'SUPER_ADMIN' : 'STAFF',
+            is_active: isOwner ? true : false
+          };
+          
+          const { error: insertError } = await supabase.from('profiles').insert([newProfile]);
+          if (insertError) {
+            console.error('Critical: Failed to sync user profile to DB:', insertError);
+          }
+          setUser(mapDataToUser(newProfile));
+          return;
+        }
+      }
+
+      if (data) {
         const mappedUser = mapDataToUser(data);
         setUser(mappedUser);
 
@@ -198,11 +242,8 @@ export function useERMS() {
           setUser({ ...mappedUser, role: 'SUPER_ADMIN', isActive: true });
         }
 
-        // Use the mapped role for conditional fetches to ensure admins by email can fetch data
-        const userRole = mappedUser.role;
-        if (userRole === 'SUPER_ADMIN' || userRole === 'AUDITOR' || userRole === 'ESTABLISHMENT_OFFICER') {
-          fetchAllUsers();
-          fetchStaffProfiles();
+        if (mappedUser.role === 'SUPER_ADMIN' || mappedUser.role === 'AUDITOR' || mappedUser.role === 'ESTABLISHMENT_OFFICER') {
+          // These are handled by useEffects now
         }
       }
     } catch (err) {
@@ -212,6 +253,7 @@ export function useERMS() {
     }
   };
 
+  // Fetch all profiles for search and management purposes
   const fetchAllUsers = async () => {
     const { data } = await supabase.from('profiles').select('*').order('created_at', { ascending: false });
     if (data) setAllUsers(data.map(mapDataToUser));
@@ -280,13 +322,59 @@ export function useERMS() {
     }
   };
 
-  // Sync Files
-  useEffect(() => {
-    if (!user) {
-      setFiles([]);
-      return;
+  const updateUserDepartment = async (uid: string, department: ERMSUser['department']) => {
+    if (user?.role !== 'SUPER_ADMIN') return;
+    const { error } = await supabase
+      .from('profiles')
+      .update({ department })
+      .eq('uid', uid);
+    
+    if (!error) {
+      fetchAllUsers();
+      await supabase.from('audit_logs').insert([{
+        user_id: user.uid,
+        user_name: user.displayName,
+        action: 'USER_DEPARTMENT_UPDATE',
+        resource_type: 'PROFILE',
+        resource_id: uid,
+        details: `Assigned user to department: ${department}`,
+        timestamp: new Date().toISOString()
+      }]);
+    }
+  };
+
+  const preRegisterUser = async (data: { email: string, displayName: string, role: ERMSUser['role'], department?: ERMSUser['department'] }) => {
+    if (!user || user.role !== 'SUPER_ADMIN') throw new Error('Unauthorized');
+    
+    const { error } = await supabase.from('profiles').insert([{
+      email: data.email.toLowerCase(),
+      display_name: data.displayName,
+      role: data.role,
+      department: data.department,
+      is_active: true
+    }]);
+
+    if (error) {
+      if (error.code === '23505') throw new Error('A profile with this email already exists.');
+      throw error;
     }
 
+    fetchAllUsers();
+    
+    await supabase.from('audit_logs').insert([{
+      user_id: user.uid,
+      user_name: user.displayName,
+      action: 'USER_PRE_REGISTRATION',
+      resource_type: 'PROFILE',
+      resource_id: data.email,
+      details: `Pre-registered user: ${data.displayName} (${data.email}) as ${data.role}`,
+      timestamp: new Date().toISOString()
+    }]);
+  };
+
+  const fetchFiles = async () => {
+    if (!user) return;
+    
     let queryBuilder = supabase
       .from('files')
       .select('*')
@@ -294,11 +382,29 @@ export function useERMS() {
 
     if (user.role === 'REGISTRAR') {
       queryBuilder = queryBuilder.eq('category', 'REGISTRY');
+      if (user.department) queryBuilder = queryBuilder.eq('department', user.department);
     } else if (user.role === 'ESTABLISHMENT_OFFICER') {
       queryBuilder = queryBuilder.eq('category', 'ESTABLISHMENT');
+      if (user.department) queryBuilder = queryBuilder.eq('department', user.department);
     } else if (user.role !== 'SUPER_ADMIN' && user.role !== 'AUDITOR') {
       queryBuilder = queryBuilder.eq('owner_id', user.uid);
     }
+
+    const { data, error } = await queryBuilder;
+    if (error) {
+      console.error('Error fetching files:', error);
+    }
+    if (data) setFiles(data.map(mapDataToFile));
+  };
+
+  // Sync Files
+  useEffect(() => {
+    if (!user && !loading) {
+      setFiles([]);
+      return;
+    }
+    
+    if (!user) return;
 
     // Subscribe to changes
     const channel = supabase
@@ -308,21 +414,56 @@ export function useERMS() {
       })
       .subscribe();
 
-    const fetchFiles = async () => {
-      const { data } = await queryBuilder;
-      if (data) setFiles(data.map(mapDataToFile));
-    };
-
     fetchFiles();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user?.uid, user?.role, loading]);
+
+  // Sync Staff Profiles
+  useEffect(() => {
+    // Only clear if we are definitively logged out and finished loading
+    if (!user && !loading) {
+      setStaffProfiles([]);
+      return;
+    }
+
+    // Only fetch if authenticated and authorized
+    if (user && (user.role === 'SUPER_ADMIN' || user.role === 'ESTABLISHMENT_OFFICER' || user.role === 'AUDITOR' || user.role === 'REGISTRAR')) {
+      // If we already have profiles, don't clear them, just refresh in background
+      fetchStaffProfiles();
+    }
+  }, [user?.uid, user?.role, loading]);
+
+  // Sync All Users
+  useEffect(() => {
+    if (!user && !loading) {
+      setAllUsers([]);
+      return;
+    }
+
+    if (user && (user.role === 'SUPER_ADMIN' || user.role === 'AUDITOR')) {
+      fetchAllUsers();
+    }
+  }, [user?.uid, user?.role, loading]);
 
   const fetchStaffProfiles = async () => {
-    const { data } = await supabase.from('staff_profiles').select('*').order('full_name', { ascending: true });
-    if (data) setStaffProfiles(data.map(mapDataToStaff));
+    if (!user) return;
+    
+    // Only set loading true if we don't have data yet to prevent flickering on refreshes
+    if (staffProfiles.length === 0) setLoadingStaff(true);
+    
+    try {
+      const { data, error } = await supabase.from('staff_profiles').select('*').order('full_name', { ascending: true });
+      if (error) {
+        console.error('Error fetching staff profiles:', error);
+      } else if (data) {
+        setStaffProfiles(data.map(mapDataToStaff));
+      }
+    } finally {
+      setLoadingStaff(false);
+    }
   };
 
   const createStaffProfile = async (profile: Partial<StaffRecord>) => {
@@ -333,6 +474,24 @@ export function useERMS() {
 
     if (!profile.staffId) throw new Error('Staff ID is required');
 
+    // Retirement Date Calculation: 35 years from appointment OR 65 years from DOB
+    let retirementDate: string | null = null;
+    if (profile.dateOfAppointment) {
+      const tenureRetirement = new Date(profile.dateOfAppointment);
+      tenureRetirement.setFullYear(tenureRetirement.getFullYear() + 35);
+      
+      let finalRetirement = tenureRetirement;
+      
+      if (profile.dateOfBirth) {
+        const ageRetirement = new Date(profile.dateOfBirth);
+        ageRetirement.setFullYear(ageRetirement.getFullYear() + 65);
+        if (ageRetirement < tenureRetirement) {
+          finalRetirement = ageRetirement;
+        }
+      }
+      retirementDate = finalRetirement.toISOString().split('T')[0];
+    }
+    
     // Check if staff ID already exists
     const { data: existingStaff } = await supabase
       .from('staff_profiles')
@@ -353,10 +512,11 @@ export function useERMS() {
       position: profile.position,
       designation: profile.designation,
       date_of_appointment: profile.dateOfAppointment,
+      date_of_birth: profile.dateOfBirth,
+      retirement_date: retirementDate,
       phone: profile.phone,
       email: profile.email,
-      status: profile.status,
-      created_at: new Date().toISOString()
+      status: profile.status
     };
 
     const { data: newStaff, error } = await supabase
@@ -383,6 +543,38 @@ export function useERMS() {
     }]);
 
     return mapDataToStaff(newStaff);
+  };
+
+  const deleteStaffProfile = async (id: string) => {
+    if (!user) throw new Error('Not authenticated');
+    if (user.role !== 'SUPER_ADMIN') {
+      throw new Error('Insufficient permissions: Requires Super Admin role');
+    }
+
+    const profileToDelete = staffProfiles.find(s => s.id === id);
+    if (!profileToDelete) throw new Error('Staff profile not found');
+
+    const { error } = await supabase
+      .from('staff_profiles')
+      .delete()
+      .eq('id', id);
+
+    if (error) {
+      console.error('Supabase Delete Error:', error);
+      throw new Error(`Database error: ${error.message}`);
+    }
+
+    fetchStaffProfiles();
+
+    await supabase.from('audit_logs').insert([{
+      user_id: user.uid,
+      user_name: user.displayName,
+      action: 'STAFF_RECORD_DELETION',
+      resource_type: 'STAFF',
+      resource_id: id,
+      details: `Permanently deleted record for ${profileToDelete.fullName} (${profileToDelete.staffId})`,
+      timestamp: new Date().toISOString()
+    }]);
   };
 
   // Sync Global Audit Logs
@@ -448,22 +640,51 @@ export function useERMS() {
   const uploadFile = async (data: Partial<ERMSFile>) => {
     if (!user) return;
     
+    // Determine versioning
+    let nextVersion = data.version || 'v1';
+    let parentId = data.parentId;
+    
+    if (parentId) {
+      // Find existing versions to increment
+      const { data: existingFiles } = await supabase
+        .from('files')
+        .select('version')
+        .eq('parent_id', parentId)
+        .order('created_at', { ascending: false });
+      
+      if (existingFiles && existingFiles.length > 0) {
+        const lastVersion = existingFiles[0].version;
+        if (lastVersion && lastVersion.startsWith('v')) {
+          const vNum = parseInt(lastVersion.substring(1));
+          if (!isNaN(vNum)) {
+            nextVersion = `v${vNum + 1}`;
+          }
+        }
+      }
+    }
+
     // Map to snake_case for Postgres
     const insertData = {
       name: data.name,
       category: data.category,
+      department: user.department || data.department,
       file_type: data.fileType,
       status: 'PENDING',
       owner_id: user.uid,
-      staff_id: data.staffId,
+      staff_id: data.staffId?.trim(),
       staff_name: data.staffName,
-      classification: data.classification,
-      version: data.version || 'v1',
+      version: nextVersion,
+      parent_id: parentId,
+      version_comment: data.versionComment,
+      classification: data.classification || 'PERMANENT',
       tags: data.tags || [],
-      metadata: data.metadata || {},
-      download_url: data.downloadUrl,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
+      metadata: { 
+        ...(data.metadata || {}), 
+        staffId: data.staffId,
+        staffName: data.staffName,
+        classification: data.classification
+      },
+      download_url: data.downloadUrl
     };
 
     const { data: newFile, error } = await supabase
@@ -474,34 +695,48 @@ export function useERMS() {
 
     if (error) {
       console.error('File Upload Error:', error);
+      if (error.code === '23503') {
+        throw new Error('Upload Failed: Access Denied. Your user profile could not be verified in the database records. Please try logging out and logging back in, or contact your administrator.');
+      }
       throw error;
     }
 
     if (newFile) {
+      // If this was the first file of a group, update its parent_id to itself
+      if (!parentId) {
+        await supabase.from('files').update({ parent_id: newFile.id }).eq('id', newFile.id);
+      }
+
       // Audit log for the file upload
       await supabase.from('audit_logs').insert([{
         user_id: user.uid,
         user_name: user.displayName,
-        action: 'FILE_UPLOAD',
+        action: parentId ? 'FILE_VERSION_UPLOAD' : 'FILE_UPLOAD',
         resource_type: 'FILE',
         resource_id: newFile.id,
-        details: `Uploaded resource: ${data.name || 'Unnamed File'}`,
+        details: `${parentId ? 'Uploaded new version' : 'Uploaded resource'}: ${data.name || 'Unnamed File'} (${nextVersion})`,
         timestamp: new Date().toISOString()
       }]);
+
+      await fetchFiles();
     }
   };
 
   const updateFileStatus = async (fileId: string, status: ERMSFile['status']) => {
     if (!user) return;
+    if (user.role !== 'SUPER_ADMIN' && user.role !== 'ESTABLISHMENT_OFFICER' && user.role !== 'REGISTRAR') {
+      throw new Error("Insufficient permissions: Only Super Admin, Establishment Officer, and Registrar can update file status.");
+    }
     const { error } = await supabase
       .from('files')
       .update({
-        status,
-        updated_at: new Date().toISOString()
+        status
       })
       .eq('id', fileId);
 
     if (error) throw error;
+
+    await fetchFiles();
 
     await supabase.from('audit_logs').insert([{
       user_id: user.uid,
@@ -520,6 +755,7 @@ export function useERMS() {
     loading, 
     files, 
     staffProfiles,
+    loadingStaff,
     logs, 
     login, 
     signup,
@@ -529,7 +765,10 @@ export function useERMS() {
     activateUser,
     updateUserRole,
     updateUserTeam,
+    updateUserDepartment,
+    preRegisterUser,
     createStaffProfile,
+    deleteStaffProfile,
     fetchStaffProfiles
   };
 }
