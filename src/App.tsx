@@ -28,7 +28,9 @@ import {
   ShieldAlert,
   User,
   Download,
-  Folder
+  Folder,
+  Trash2,
+  DollarSign
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useERMS, ERMSUser, ERMSFile, AuditLog, ERMSFileType, StaffRecord, ADMIN_EMAILS } from './hooks/useERMS';
@@ -65,15 +67,100 @@ const FILE_TYPE_LABELS: Record<ERMSFileType, string> = {
   CORRESPONDENCE: 'Correspondence Files',
   CONFIDENTIAL: 'Confidential Records',
   REGISTRY_LOGS: 'Registry Filing Records',
-  INDUSTRIAL_RELATIONS: 'Industrial Relations'
+  INDUSTRIAL_RELATIONS: 'Industrial Relations',
+  BUR_BUDGET_PLANNING: 'BUR-001: Budget and Financial Planning',
+  BUR_PAYMENT_VOUCHERS: 'BUR-002: Payment Vouchers and Expenditure',
+  BUR_PAYROLL_SALARIES: 'BUR-003: Payroll and Staff Salaries',
+  BUR_STUDENT_FINANCIAL: 'BUR-004: Student Financial Records',
+  BUR_ACCOUNTING_BANKING: 'BUR-005: Accounting and Banking',
+  BUR_REVENUE_INCOME: 'BUR-006: Revenue and Income',
+  BUR_AUDIT_COMPLIANCE: 'BUR-007: Audit and Compliance',
+  BUR_PROCUREMENT_SUPPLIER: 'BUR-008: Procurement and Supplier Payments',
+  BUR_FINANCIAL_CORRESPONDENCE: 'BUR-009: Financial Correspondence',
+  BUR_GRANTS_SCHOLARSHIPS: 'BUR-010: Grants, Scholarships and Financial Aid',
+  BUR_ASSET_ACCOUNTING: 'BUR-011: Asset and Fixed Asset Accounting',
+  BUR_TAX_REMITTANCES: 'BUR-012: Tax and Statutory Remittances',
+  BUR_INSURANCE_RISK: 'BUR-013: Insurance and Risk Management',
+  BUR_FINANCIAL_REPORTS: 'BUR-014: Financial Reports and Statements',
+  BUR_ARCHIVED_LEGACY: 'BUR-015: Archived and Legacy Financial Records',
+  BUDGET: 'Budget & Budgetary Allocations',
+  PAYMENT_VOUCHER: 'Payment Vouchers',
+  PAYMENT_REQUEST: 'Payment Requests & Supporting Docs',
+  RECEIPT: 'Receipts & Payment Evidence',
+  INVOICE: 'Invoices & Bills',
+  STUDENT_REFUND: 'Student Refunds & Financial Claims',
+  SCHOLARSHIP: 'Scholarship & Bursary Payment Records',
+  SUPPLIER_PAYMENT: 'Supplier & Contractor Payment Records',
+  FINANCIAL_APPROVAL: 'Financial Approvals & Authorization Docs',
+  EXPENDITURE_REPORT: 'Expenditure Reports',
+  REVENUE: 'Revenue Records',
+  AUDIT_RECONCILIATION: 'Audit & Reconciliation Reports',
+  BURSARY_DOCUMENT: 'General Bursary Documents'
 };
+
+const BURSARY_FILE_TYPES: ERMSFileType[] = [
+  'BUR_BUDGET_PLANNING',
+  'BUR_PAYMENT_VOUCHERS',
+  'BUR_PAYROLL_SALARIES',
+  'BUR_STUDENT_FINANCIAL',
+  'BUR_ACCOUNTING_BANKING',
+  'BUR_REVENUE_INCOME',
+  'BUR_AUDIT_COMPLIANCE',
+  'BUR_PROCUREMENT_SUPPLIER',
+  'BUR_FINANCIAL_CORRESPONDENCE',
+  'BUR_GRANTS_SCHOLARSHIPS',
+  'BUR_ASSET_ACCOUNTING',
+  'BUR_TAX_REMITTANCES',
+  'BUR_INSURANCE_RISK',
+  'BUR_FINANCIAL_REPORTS',
+  'BUR_ARCHIVED_LEGACY',
+  'BUDGET',
+  'PAYMENT_VOUCHER',
+  'PAYMENT_REQUEST',
+  'RECEIPT',
+  'INVOICE',
+  'STUDENT_REFUND',
+  'SCHOLARSHIP',
+  'SUPPLIER_PAYMENT',
+  'FINANCIAL_APPROVAL',
+  'EXPENDITURE_REPORT',
+  'REVENUE',
+  'AUDIT_RECONCILIATION',
+  'BURSARY_DOCUMENT'
+];
+
+const ESTABLISHMENT_FILE_TYPES: ERMSFileType[] = [
+  'PERSONNEL',
+  'NOMINAL_ROLL',
+  'RECRUITMENT',
+  'APPOINTMENT',
+  'PROMOTION',
+  'LEAVE',
+  'DISCIPLINE',
+  'PENSION',
+  'TRAINING',
+  'PAYROLL',
+  'POSTING',
+  'POLICY',
+  'EVALUATION',
+  'ATTENDANCE',
+  'WELFARE'
+];
+
+const REGISTRY_FILE_TYPES: ERMSFileType[] = [
+  'COMMITTEE',
+  'CORRESPONDENCE',
+  'CONFIDENTIAL',
+  'REGISTRY_LOGS',
+  'INDUSTRIAL_RELATIONS'
+];
 
 export default function App() {
   const { 
     user, allUsers, loading, files, staffProfiles, loadingStaff, logs, 
     login, signup, logout, uploadFile, updateFileStatus, 
     activateUser, updateUserRole, updateUserTeam, updateUserDepartment, preRegisterUser, createStaffProfile,
-    deleteStaffProfile
+    deleteStaffProfile, deleteUser, deleteMultipleUsers
   } = useERMS();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -81,6 +168,7 @@ export default function App() {
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   const [isPersonnelModalOpen, setIsPersonnelModalOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadCategory, setUploadCategory] = useState<'ESTABLISHMENT' | 'REGISTRY' | 'BURSARY'>('ESTABLISHMENT');
   const [uploadParentId, setUploadParentId] = useState<string | undefined>(undefined);
   const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -146,6 +234,9 @@ export default function App() {
     // Check permissions (Auditor, Admin, or high-level officer)
     const canDownload = user?.role === 'SUPER_ADMIN' || 
                         user?.role === 'AUDITOR' || 
+                        user?.role === 'BURSAR' ||
+                        user?.role === 'BURSARY_OFFICER' ||
+                        user?.role === 'ACCOUNTS_OFFICER' ||
                         (user?.role === 'REGISTRAR' && file.category === 'REGISTRY') ||
                         (user?.role === 'ESTABLISHMENT_OFFICER' && file.category === 'ESTABLISHMENT');
 
@@ -293,6 +384,13 @@ export default function App() {
             collapsed={!isSidebarOpen}
           />
           <NavItem 
+            icon={<DollarSign size={18} />} 
+            label="Bursary Unit" 
+            active={activeTab === 'bursary'} 
+            onClick={() => setActiveTab('bursary')} 
+            collapsed={!isSidebarOpen}
+          />
+          <NavItem 
             icon={<Users size={18} />} 
             label="Staff Profiles" 
             active={activeTab === 'staff'} 
@@ -399,6 +497,21 @@ export default function App() {
                 key="documents" 
               />
             )}
+            {activeTab === 'bursary' && (
+              <BursaryView 
+                files={files}
+                onUpload={() => {
+                  setUploadCategory('BURSARY');
+                  setIsUploading(true);
+                }}
+                isUploading={isUploading}
+                onUpdateStatus={updateFileStatus}
+                onDownload={handleDownload}
+                userRole={user.role}
+                user={user}
+                key="bursary"
+              />
+            )}
             {activeTab === 'teams' && (
               <SystemStaffView 
                 users={filteredUsers}
@@ -407,6 +520,8 @@ export default function App() {
                 onUpdateTeam={updateUserTeam}
                 onUpdateDepartment={updateUserDepartment}
                 onRegister={() => setIsPersonnelModalOpen(true)}
+                onDeleteUser={deleteUser}
+                onDeleteMultipleUsers={deleteMultipleUsers}
                 isAdmin={isSuperAdminEmail}
                 key="teams"
               />
@@ -488,6 +603,8 @@ export default function App() {
               staffProfiles={staffProfiles}
               initialStaffId={selectedStaff?.staffId}
               parentId={uploadParentId}
+              initialCategory={uploadCategory}
+              user={user}
             />
           )}
           {showVersionHistory && (
@@ -618,10 +735,72 @@ const SystemStaffView: React.FC<{
   onUpdateTeam: (uid: string, team: string) => void;
   onUpdateDepartment: (uid: string, dept: ERMSUser['department']) => void;
   onRegister: () => void;
+  onDeleteUser: (uidOrEmail: string) => Promise<void>;
+  onDeleteMultipleUsers: (idsOrEmails: string[]) => Promise<void>;
   isAdmin: boolean;
-}> = ({ users, onActivate, onUpdateRole, onUpdateTeam, onUpdateDepartment, onRegister, isAdmin }) => {
-  const ROLES: ERMSUser['role'][] = ['SUPER_ADMIN', 'REGISTRAR', 'ESTABLISHMENT_OFFICER', 'STAFF', 'AUDITOR'];
-  const DEPT_OPTIONS: ERMSUser['department'][] = ['ESTABLISHMENT', 'REGISTRY'];
+}> = ({ users, onActivate, onUpdateRole, onUpdateTeam, onUpdateDepartment, onRegister, onDeleteUser, onDeleteMultipleUsers, isAdmin }) => {
+  const ROLES: ERMSUser['role'][] = ['SUPER_ADMIN', 'REGISTRAR', 'ESTABLISHMENT_OFFICER', 'STAFF', 'AUDITOR', 'BURSAR', 'BURSARY_OFFICER', 'ACCOUNTS_OFFICER'];
+  const DEPT_OPTIONS = DEPARTMENTS;
+  
+  const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // Filter out users that can be selected for deletion (exclude super admins / admin emails)
+  const deletableUsers = useMemo(() => {
+    return users.filter(u => u.role !== 'SUPER_ADMIN' && !ADMIN_EMAILS.some(e => e.toLowerCase() === u.email.toLowerCase()));
+  }, [users]);
+
+  const allDeletableSelected = deletableUsers.length > 0 && deletableUsers.every(u => selectedUsers.includes(u.uid || u.email));
+
+  const handleToggleSelectAll = () => {
+    if (allDeletableSelected) {
+      setSelectedUsers([]);
+    } else {
+      setSelectedUsers(deletableUsers.map(u => u.uid || u.email));
+    }
+  };
+
+  const handleToggleSelectUser = (idOrEmail: string) => {
+    setSelectedUsers(prev => 
+      prev.includes(idOrEmail) ? prev.filter(id => id !== idOrEmail) : [...prev, idOrEmail]
+    );
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedUsers.length === 0) return;
+    if (!confirm(`CONFIRM DELETION: Are you sure you want to permanently delete ${selectedUsers.length} selected user account(s)? This will remove their profiles and permissions.`)) {
+      return;
+    }
+
+    setIsDeleting(true);
+    try {
+      await onDeleteMultipleUsers(selectedUsers);
+      setSelectedUsers([]);
+      alert(`SUCCESS: ${selectedUsers.length} user account(s) deleted successfully.`);
+    } catch (err: any) {
+      alert(`Failed to delete selected users: ${err.message || 'Database error deleting user'}`);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleSingleDelete = async (u: ERMSUser) => {
+    const idOrEmail = u.uid || u.email;
+    if (!confirm(`CONFIRM DELETION: Permanently delete account for "${u.displayName}" (${u.email})?`)) {
+      return;
+    }
+
+    setIsDeleting(true);
+    try {
+      await onDeleteUser(idOrEmail);
+      setSelectedUsers(prev => prev.filter(id => id !== idOrEmail));
+      alert(`SUCCESS: Account for ${u.displayName} deleted.`);
+    } catch (err: any) {
+      alert(`Failed to delete user: ${err.message || 'Database error deleting user'}`);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   return (
     <motion.div 
@@ -634,130 +813,184 @@ const SystemStaffView: React.FC<{
           <h2 className="text-3xl font-black tracking-tighter text-slate-900 uppercase">Functional Teams & Personnel</h2>
           <p className="text-slate-500 font-medium text-sm mt-1">Management of authorized personnel, departments and RBAC activation</p>
         </div>
-        {isAdmin && (
-          <button 
-            onClick={onRegister}
-            className="bg-blue-600 text-white px-6 py-3 rounded-sm font-black text-xs uppercase tracking-widest hover:bg-blue-500 transition-all flex items-center gap-2 shadow-[8px_8px_0px_0px_rgba(37,99,235,0.1)] hover:shadow-none"
-          >
-            <Plus size={14} />
-            Register New Personnel
-          </button>
-        )}
+        <div className="flex items-center gap-3">
+          {isAdmin && selectedUsers.length > 0 && (
+            <button 
+              onClick={handleBulkDelete}
+              disabled={isDeleting}
+              className="bg-rose-600 text-white px-5 py-3 rounded-sm font-black text-xs uppercase tracking-widest hover:bg-rose-700 transition-all flex items-center gap-2 shadow-[8px_8px_0px_0px_rgba(225,29,72,0.15)] disabled:opacity-50"
+            >
+              <Trash2 size={14} />
+              {isDeleting ? 'Deleting...' : `Delete Selected (${selectedUsers.length})`}
+            </button>
+          )}
+          {isAdmin && (
+            <button 
+              onClick={onRegister}
+              className="bg-blue-600 text-white px-6 py-3 rounded-sm font-black text-xs uppercase tracking-widest hover:bg-blue-500 transition-all flex items-center gap-2 shadow-[8px_8px_0px_0px_rgba(37,99,235,0.1)] hover:shadow-none"
+            >
+              <Plus size={14} />
+              Register New Personnel
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="bg-white border border-slate-200 overflow-hidden shadow-sm">
         <table className="w-full text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase tracking-widest text-slate-400">
             <tr>
-              <th className="px-8 py-4">Designation</th>
-              <th className="px-8 py-4">Auth Channel</th>
-              <th className="px-8 py-4">Institutional Role</th>
-              <th className="px-8 py-4">Department</th>
-              <th className="px-8 py-4">Functional Unit</th>
-              <th className="px-8 py-4">System Status</th>
-              {isAdmin && <th className="px-8 py-4 text-right">Operations</th>}
+              {isAdmin && (
+                <th className="px-4 py-4 w-12 text-center">
+                  <input 
+                    type="checkbox" 
+                    checked={allDeletableSelected}
+                    onChange={handleToggleSelectAll}
+                    disabled={deletableUsers.length === 0}
+                    className="w-4 h-4 cursor-pointer accent-slate-900 rounded"
+                    title="Select all non-admin users"
+                  />
+                </th>
+              )}
+              <th className="px-6 py-4">Designation</th>
+              <th className="px-6 py-4">Auth Channel</th>
+              <th className="px-6 py-4">Institutional Role</th>
+              <th className="px-6 py-4">Department</th>
+              <th className="px-6 py-4">Functional Unit</th>
+              <th className="px-6 py-4">System Status</th>
+              {isAdmin && <th className="px-6 py-4 text-right">Operations</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {users.length === 0 ? (
               <tr>
-                <td colSpan={isAdmin ? 7 : 6} className="px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest">
+                <td colSpan={isAdmin ? 8 : 6} className="px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest">
                   No personnel matching the current filters or no users registered
                 </td>
               </tr>
-            ) : users.map((u) => (
-              <tr key={u.uid} className="hover:bg-slate-50 transition-colors">
-                <td className="px-8 py-5">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 bg-slate-100 rounded-sm flex items-center justify-center text-slate-500 border border-slate-200">
-                      <User size={18} />
+            ) : users.map((u) => {
+              const idOrEmail = u.uid || u.email;
+              const isDeletable = u.role !== 'SUPER_ADMIN' && !ADMIN_EMAILS.some(e => e.toLowerCase() === u.email.toLowerCase());
+              const isSelected = selectedUsers.includes(idOrEmail);
+
+              return (
+                <tr key={idOrEmail} className={`hover:bg-slate-50 transition-colors ${isSelected ? 'bg-rose-50/40' : ''}`}>
+                  {isAdmin && (
+                    <td className="px-4 py-5 text-center">
+                      {isDeletable ? (
+                        <input 
+                          type="checkbox" 
+                          checked={isSelected}
+                          onChange={() => handleToggleSelectUser(idOrEmail)}
+                          className="w-4 h-4 cursor-pointer accent-rose-600 rounded"
+                        />
+                      ) : (
+                        <span className="text-[9px] text-slate-300 font-mono">—</span>
+                      )}
+                    </td>
+                  )}
+                  <td className="px-6 py-5">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-slate-100 rounded-sm flex items-center justify-center text-slate-500 border border-slate-200">
+                        <User size={18} />
+                      </div>
+                      <div>
+                        <p className="text-[11px] font-black text-slate-900 uppercase tracking-tight">{u.displayName}</p>
+                        <p className="text-[9px] font-mono text-slate-400">UID-{u.uid ? u.uid.slice(0, 8).toUpperCase() : 'PENDING'}</p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-[11px] font-black text-slate-900 uppercase tracking-tight">{u.displayName}</p>
-                      <p className="text-[9px] font-mono text-slate-400">UID-{u.uid.slice(0, 8).toUpperCase()}</p>
-                    </div>
-                  </div>
-                </td>
-                <td className="px-8 py-5">
-                <span className="text-[11px] font-mono text-slate-600">{u.email}</span>
-                </td>
-                <td className="px-8 py-5">
-                  {isAdmin && u.role !== 'SUPER_ADMIN' ? (
-                    <select 
-                      value={u.role}
-                      onChange={(e) => onUpdateRole(u.uid, e.target.value as any)}
-                      className="text-[10px] font-black uppercase text-slate-700 bg-slate-100 px-2 py-1 rounded-sm border-none outline-none focus:ring-1 focus:ring-slate-400"
-                    >
-                      {ROLES.map(role => (
-                        <option key={role} value={role}>{role.replace('_', ' ')}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span className="text-[10px] font-black uppercase text-slate-700 bg-slate-100 px-2 py-0.5 rounded-sm">{u.role}</span>
-                  )}
-                </td>
-                <td className="px-8 py-5">
-                  {isAdmin && u.role !== 'SUPER_ADMIN' ? (
-                    <select 
-                      value={u.department || ''}
-                      onChange={(e) => onUpdateDepartment(u.uid, e.target.value as any)}
-                      className="text-[10px] font-black uppercase text-slate-700 bg-blue-50 px-2 py-1 rounded-sm border-none outline-none focus:ring-1 focus:ring-blue-400"
-                    >
-                      <option value="">Unassigned</option>
-                      {DEPT_OPTIONS.map(dept => (
-                        <option key={dept} value={dept}>{dept}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span className="text-[10px] font-black uppercase text-blue-700 bg-blue-50 px-2 py-0.5 rounded-sm">
-                      {u.department || 'GLOBAL'}
-                    </span>
-                  )}
-                </td>
-                <td className="px-8 py-5">
-                  {(isAdmin || u.role === 'ESTABLISHMENT_OFFICER') ? (
-                    <select 
-                      value={u.teamId || ''}
-                      onChange={(e) => onUpdateTeam(u.uid, e.target.value)}
-                      className="text-[10px] font-black uppercase text-slate-500 bg-slate-50 px-2 py-1 rounded-sm border-none outline-none focus:ring-1 focus:ring-slate-400"
-                    >
-                      <option value="">UNASSIGNED</option>
-                      {FUNCTIONAL_UNITS.map(unit => (
-                        <option key={unit} value={unit}>{unit.replace('_', ' ')}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span className="text-[10px] font-black uppercase text-slate-400 bg-slate-50 px-2 py-0.5 rounded-sm border border-slate-100">
-                      {u.teamId || 'UNASSIGNED'}
-                    </span>
-                  )}
-                </td>
-                <td className="px-8 py-5">
-                  <div className="flex items-center gap-2">
-                    <div className={`w-2 h-2 rounded-full ${u.isActive ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-                    <span className={`text-[10px] font-black uppercase ${u.isActive ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      {u.isActive ? 'Active' : 'Awaiting Activation'}
-                    </span>
-                  </div>
-                </td>
-                {isAdmin && (
-                  <td className="px-8 py-5 text-right space-x-2">
-                    {u.role !== 'SUPER_ADMIN' && (
-                      <button 
-                        onClick={() => onActivate(u.uid, !u.isActive)}
-                        className={`text-[9px] font-black uppercase tracking-widest px-4 py-2 border rounded-sm transition-all ${
-                          u.isActive 
-                          ? 'border-rose-200 text-rose-500 hover:bg-rose-500 hover:text-white' 
-                          : 'border-emerald-200 text-emerald-600 hover:bg-emerald-600 hover:text-white'
-                        }`}
+                  </td>
+                  <td className="px-6 py-5">
+                    <span className="text-[11px] font-mono text-slate-600">{u.email}</span>
+                  </td>
+                  <td className="px-6 py-5">
+                    {isAdmin && u.role !== 'SUPER_ADMIN' ? (
+                      <select 
+                        value={u.role}
+                        onChange={(e) => onUpdateRole(u.uid, e.target.value as any)}
+                        className="text-[10px] font-black uppercase text-slate-700 bg-slate-100 px-2 py-1 rounded-sm border-none outline-none focus:ring-1 focus:ring-slate-400"
                       >
-                        {u.isActive ? 'Deactivate' : 'Activate Account'}
-                      </button>
+                        {ROLES.map(role => (
+                          <option key={role} value={role}>{role.replace('_', ' ')}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="text-[10px] font-black uppercase text-slate-700 bg-slate-100 px-2 py-0.5 rounded-sm">{u.role}</span>
                     )}
                   </td>
-                )}
-              </tr>
-            ))}
+                  <td className="px-6 py-5">
+                    {isAdmin && u.role !== 'SUPER_ADMIN' ? (
+                      <select 
+                        value={u.department || ''}
+                        onChange={(e) => onUpdateDepartment(u.uid, e.target.value as any)}
+                        className="text-[10px] font-black uppercase text-slate-700 bg-blue-50 px-2 py-1 rounded-sm border-none outline-none focus:ring-1 focus:ring-blue-400"
+                      >
+                        <option value="">Unassigned</option>
+                        {DEPT_OPTIONS.map(dept => (
+                          <option key={dept} value={dept}>{dept}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="text-[10px] font-black uppercase text-blue-700 bg-blue-50 px-2 py-0.5 rounded-sm">
+                        {u.department || 'GLOBAL'}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-6 py-5">
+                    {(isAdmin || u.role === 'ESTABLISHMENT_OFFICER') ? (
+                      <select 
+                        value={u.teamId || ''}
+                        onChange={(e) => onUpdateTeam(u.uid, e.target.value)}
+                        className="text-[10px] font-black uppercase text-slate-500 bg-slate-50 px-2 py-1 rounded-sm border-none outline-none focus:ring-1 focus:ring-slate-400"
+                      >
+                        <option value="">UNASSIGNED</option>
+                        {FUNCTIONAL_UNITS.map(unit => (
+                          <option key={unit} value={unit}>{unit.replace('_', ' ')}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="text-[10px] font-black uppercase text-slate-400 bg-slate-50 px-2 py-0.5 rounded-sm border border-slate-100">
+                        {u.teamId || 'UNASSIGNED'}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-6 py-5">
+                    <div className="flex items-center gap-2">
+                      <div className={`w-2 h-2 rounded-full ${u.isActive ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                      <span className={`text-[10px] font-black uppercase ${u.isActive ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {u.isActive ? 'Active' : 'Awaiting Activation'}
+                      </span>
+                    </div>
+                  </td>
+                  {isAdmin && (
+                    <td className="px-6 py-5 text-right space-x-2 whitespace-nowrap">
+                      {isDeletable && (
+                        <>
+                          <button 
+                            onClick={() => onActivate(u.uid, !u.isActive)}
+                            className={`text-[9px] font-black uppercase tracking-widest px-3 py-1.5 border rounded-sm transition-all ${
+                              u.isActive 
+                              ? 'border-slate-200 text-slate-600 hover:bg-slate-100' 
+                              : 'border-emerald-200 text-emerald-600 hover:bg-emerald-600 hover:text-white'
+                            }`}
+                          >
+                            {u.isActive ? 'Deactivate' : 'Activate'}
+                          </button>
+                          <button 
+                            onClick={() => handleSingleDelete(u)}
+                            disabled={isDeleting}
+                            className="p-1.5 bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white transition-all rounded-sm inline-flex items-center justify-center align-middle"
+                            title="Delete User"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -772,18 +1005,59 @@ const IngestRecordModal: React.FC<{
   staffProfiles: StaffRecord[];
   initialStaffId?: string;
   parentId?: string;
-}> = ({ onClose, onUpload, isProcessing, staffProfiles, initialStaffId, parentId }) => {
+  initialCategory?: 'ESTABLISHMENT' | 'REGISTRY' | 'BURSARY';
+  user?: ERMSUser | null;
+}> = ({ onClose, onUpload, isProcessing, staffProfiles, initialStaffId, parentId, initialCategory, user }) => {
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN' || (user?.email && ADMIN_EMAILS.some(e => e.toLowerCase() === user.email.toLowerCase()));
+  const userDept = (user?.department || user?.teamId || '').toUpperCase();
+
+  // Unit lockdown: Non-super-admins CANNOT pick another unit when uploading
+  let userRestrictedUnit: 'ESTABLISHMENT' | 'REGISTRY' | 'BURSARY' | null = null;
+  if (!isSuperAdmin) {
+    if (userDept === 'BURSARY' || user?.role === 'BURSAR' || user?.role === 'BURSARY_OFFICER' || user?.role === 'ACCOUNTS_OFFICER') {
+      userRestrictedUnit = 'BURSARY';
+    } else if (userDept === 'ESTABLISHMENT' || user?.role === 'ESTABLISHMENT_OFFICER') {
+      userRestrictedUnit = 'ESTABLISHMENT';
+    } else if (userDept === 'REGISTRY' || user?.role === 'REGISTRAR') {
+      userRestrictedUnit = 'REGISTRY';
+    } else if (initialCategory) {
+      userRestrictedUnit = initialCategory;
+    }
+  }
+
+  const isDomainLocked = !isSuperAdmin && userRestrictedUnit !== null;
+  const effectiveInitialCategory: 'ESTABLISHMENT' | 'REGISTRY' | 'BURSARY' = userRestrictedUnit || initialCategory || 'BURSARY';
+
   const [name, setName] = useState('');
-  const [category, setCategory] = useState<'ESTABLISHMENT' | 'REGISTRY'>('ESTABLISHMENT');
-  const [fileType, setFileType] = useState<ERMSFileType>('PERSONNEL');
+  const [category, setCategory] = useState<'ESTABLISHMENT' | 'REGISTRY' | 'BURSARY'>(effectiveInitialCategory);
+  const [fileType, setFileType] = useState<ERMSFileType>(() => {
+    const defaultCat = effectiveInitialCategory;
+    return defaultCat === 'BURSARY' ? 'BUR_BUDGET_PLANNING' : defaultCat === 'REGISTRY' ? 'COMMITTEE' : 'PERSONNEL';
+  });
   const [staffId, setStaffId] = useState(initialStaffId || '');
   const [classification, setClassification] = useState<'PERMANENT' | 'TEMPORARY' | 'CONFIDENTIAL'>('PERMANENT');
   const [versionComment, setVersionComment] = useState('');
+  const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState('NGN');
+  const [financialYear, setFinancialYear] = useState('2026/2027');
+  const [paymentReference, setPaymentReference] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // If parentId is provided, we're uploading a new version of an existing file
   const isNewVersion = !!parentId;
+
+  // Sync category if user is restricted or initialCategory opens
+  useEffect(() => {
+    const targetCat = userRestrictedUnit || initialCategory;
+    if (targetCat) {
+      setCategory(targetCat);
+      const validTypes = targetCat === 'BURSARY' ? BURSARY_FILE_TYPES : targetCat === 'ESTABLISHMENT' ? ESTABLISHMENT_FILE_TYPES : REGISTRY_FILE_TYPES;
+      if (!validTypes.includes(fileType)) {
+        setFileType(validTypes[0]);
+      }
+    }
+  }, [userRestrictedUnit, initialCategory]);
 
   // Sync staffId if initialStaffId changes (e.g. user opens modal from specific staff page)
   useEffect(() => {
@@ -800,20 +1074,42 @@ const IngestRecordModal: React.FC<{
     
     setSubmitting(true);
     try {
-      // In a real app, we'd upload the file to storage first to get a URL
-      // Here we'll simulate a download URL
-      const simulatedDownloadUrl = selectedFile 
-        ? URL.createObjectURL(selectedFile) 
-        : undefined;
+      let downloadUrl: string | undefined = undefined;
+      if (selectedFile) {
+        // Encode files under 4MB as Data URL so they can be viewed and downloaded reliably across sessions
+        if (selectedFile.size < 4 * 1024 * 1024) {
+          try {
+            downloadUrl = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(reader.result as string);
+              reader.onerror = () => resolve(URL.createObjectURL(selectedFile));
+              reader.readAsDataURL(selectedFile);
+            });
+          } catch {
+            downloadUrl = URL.createObjectURL(selectedFile);
+          }
+        } else {
+          downloadUrl = URL.createObjectURL(selectedFile);
+        }
+      }
+
+      const targetCategory = (isDomainLocked && userRestrictedUnit) ? userRestrictedUnit : (category || initialCategory || 'BURSARY');
+      const defaultLabel = FILE_TYPE_LABELS[fileType] || 'Institutional Document';
+      const finalFileName = name.trim() || selectedFile?.name || defaultLabel;
 
       await onUpload({ 
-        name: name || (selectedFile?.name) || FILE_TYPE_LABELS[fileType] || 'Unnamed Record', 
-        category, 
+        name: finalFileName, 
+        category: targetCategory, 
+        department: targetCategory === 'BURSARY' ? 'BURSARY' : (selectedStaff?.department || targetCategory),
         fileType, 
-        staffId, 
+        staffId: staffId.trim() ? staffId.trim() : undefined, 
         staffName: selectedStaff?.fullName,
         classification,
-        downloadUrl: simulatedDownloadUrl,
+        amount: amount ? parseFloat(amount) : undefined,
+        currency,
+        financialYear,
+        paymentReference,
+        downloadUrl,
         parentId: parentId,
         versionComment: versionComment
       });
@@ -821,10 +1117,10 @@ const IngestRecordModal: React.FC<{
       // Clear local state
       setName('');
       setSelectedFile(null);
-      // Close the modal so they see the result immediately
+      // Close the modal
       onClose();
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      console.error('Error during document ingestion submission:', err);
     } finally {
       setSubmitting(false);
     }
@@ -855,13 +1151,20 @@ const IngestRecordModal: React.FC<{
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="grid grid-cols-2 gap-6">
             <div className={`space-y-1 ${isNewVersion ? 'opacity-50 pointer-events-none' : ''}`}>
-              <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Target_Staff</label>
+              <div className="flex justify-between items-center pr-1">
+                <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">
+                  Target_Staff (Optional)
+                </label>
+                {staffProfiles.length === 0 && (
+                  <span className="text-[9px] font-mono text-slate-400">General Record</span>
+                )}
+              </div>
               <select 
                 value={staffId}
                 onChange={(e) => setStaffId(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono focus:border-slate-900 outline-none transition-all appearance-none"
               >
-                <option value="">Select Staff Member...</option>
+                <option value="">Institutional Record (General / No specific staff)</option>
                 {staffProfiles.map(p => (
                   <option key={p.id} value={p.staffId}>{p.fullName} ({p.staffId})</option>
                 ))}
@@ -877,9 +1180,16 @@ const IngestRecordModal: React.FC<{
                 }}
                 className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono focus:border-slate-900 outline-none transition-all appearance-none uppercase"
               >
-                {Object.entries(FILE_TYPE_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
+                {Object.entries(FILE_TYPE_LABELS)
+                  .filter(([value]) => {
+                    const val = value as ERMSFileType;
+                    if (category === 'BURSARY') return BURSARY_FILE_TYPES.includes(val);
+                    if (category === 'ESTABLISHMENT') return ESTABLISHMENT_FILE_TYPES.includes(val);
+                    return REGISTRY_FILE_TYPES.includes(val);
+                  })
+                  .map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
               </select>
             </div>
           </div>
@@ -892,24 +1202,107 @@ const IngestRecordModal: React.FC<{
               type="text" 
               value={isNewVersion ? versionComment : name}
               onChange={(e) => isNewVersion ? setVersionComment(e.target.value) : setName(e.target.value)}
-              placeholder={isNewVersion ? "e.g., Updated signature / Corrected date" : "e.g., Appointment Letter 2026"}
+              placeholder={isNewVersion ? "e.g., Updated signature / Corrected date" : "e.g., Q1 Financial Reconciliation 2026"}
               className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono focus:border-slate-900 outline-none transition-all"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-6">
             <div className="space-y-1">
-              <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">System_Domain</label>
-              <select 
-                value={category}
-                onChange={(e) => setCategory(e.target.value as any)}
-                className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono focus:border-slate-900 outline-none transition-all appearance-none uppercase"
-              >
-                <option value="ESTABLISHMENT">Establishment Office</option>
-                <option value="REGISTRY">Registry Records</option>
-              </select>
+              <div className="flex justify-between items-center pr-1">
+                <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">
+                  System_Domain
+                </label>
+                {isDomainLocked ? (
+                  <span className="text-[9px] font-mono font-bold uppercase text-amber-800 bg-amber-50 px-2 py-0.5 border border-amber-300">
+                    Restricted to your unit
+                  </span>
+                ) : (
+                  <span className="text-[9px] font-mono font-bold uppercase text-emerald-800 bg-emerald-50 px-2 py-0.5 border border-emerald-300">
+                    Super Admin Clearance
+                  </span>
+                )}
+              </div>
+              {isDomainLocked ? (
+                <div className="w-full bg-slate-100 border border-slate-300 p-4 text-xs font-mono font-bold uppercase text-slate-700 flex items-center justify-between">
+                  <span>
+                    {userRestrictedUnit === 'BURSARY' ? 'Bursary Unit & Financial Records' : 
+                     userRestrictedUnit === 'ESTABLISHMENT' ? 'Establishment Office' : 'Registry Records'}
+                  </span>
+                  <span className="text-[9px] text-slate-500 font-bold uppercase tracking-wider bg-white px-2 py-1 border border-slate-300">
+                    LOCKED
+                  </span>
+                </div>
+              ) : (
+                <select 
+                  value={category}
+                  onChange={(e) => {
+                    const newCat = e.target.value as any;
+                    setCategory(newCat);
+                    const validTypes = newCat === 'BURSARY' ? BURSARY_FILE_TYPES : newCat === 'ESTABLISHMENT' ? ESTABLISHMENT_FILE_TYPES : REGISTRY_FILE_TYPES;
+                    if (!validTypes.includes(fileType)) {
+                      setFileType(validTypes[0]);
+                      if (!name) setName(FILE_TYPE_LABELS[validTypes[0]]);
+                    }
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 p-4 text-xs font-mono focus:border-slate-900 outline-none transition-all appearance-none uppercase"
+                >
+                  <option value="BURSARY">Bursary Unit</option>
+                  <option value="ESTABLISHMENT">Establishment Office</option>
+                  <option value="REGISTRY">Registry Records</option>
+                </select>
+              )}
             </div>
           </div>
+
+          {category === 'BURSARY' && (
+            <div className="grid grid-cols-2 gap-4 bg-emerald-50/50 p-4 border border-emerald-200 rounded-sm">
+              <div className="space-y-1">
+                <label className="text-[10px] font-black uppercase text-emerald-800 tracking-widest pl-1">Financial Amount</label>
+                <input 
+                  type="number" 
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  placeholder="0.00"
+                  className="w-full bg-white border border-emerald-200 p-3 text-xs font-mono outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-black uppercase text-emerald-800 tracking-widest pl-1">Currency</label>
+                <select 
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value)}
+                  className="w-full bg-white border border-emerald-200 p-3 text-xs font-mono outline-none"
+                >
+                  <option value="NGN">NGN (₦)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="GBP">GBP (£)</option>
+                  <option value="EUR">EUR (€)</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-black uppercase text-emerald-800 tracking-widest pl-1">Financial Year</label>
+                <input 
+                  type="text" 
+                  value={financialYear}
+                  onChange={(e) => setFinancialYear(e.target.value)}
+                  placeholder="2026/2027"
+                  className="w-full bg-white border border-emerald-200 p-3 text-xs font-mono outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-black uppercase text-emerald-800 tracking-widest pl-1">Payment Reference</label>
+                <input 
+                  type="text" 
+                  value={paymentReference}
+                  onChange={(e) => setPaymentReference(e.target.value)}
+                  placeholder="PV-2026-001"
+                  className="w-full bg-white border border-emerald-200 p-3 text-xs font-mono outline-none"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-6">
             <div className="space-y-1">
@@ -932,12 +1325,16 @@ const IngestRecordModal: React.FC<{
             </div>
           </div>
 
-          <div className="bg-slate-50 border border-slate-200 p-4 font-mono text-[9px] uppercase tracking-widest text-slate-400 italic">
-            Notice: All ingested documents are linked to {selectedStaff?.fullName || 'the selected staff'} ({staffId || 'NO_ID'}). System will auto-index for searchability.
+          <div className="bg-slate-50 border border-slate-200 p-4 font-mono text-[9px] uppercase tracking-widest text-slate-500 italic">
+            {staffId ? (
+              `Notice: Linked to ${selectedStaff?.fullName || 'staff profile'} (${staffId}). System will auto-index for personnel lookup.`
+            ) : (
+              `Notice: Ingesting institutional/general document for ${category === 'BURSARY' ? 'Bursary Unit & Financial Records' : category}. System will auto-index.`
+            )}
           </div>
 
           <div className="space-y-1">
-            <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Primary_Attachment</label>
+            <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Primary_Attachment (Optional)</label>
             <div className="flex items-center gap-4">
               <label className="flex-1 cursor-pointer">
                 <div className="w-full bg-slate-50 border-2 border-dashed border-slate-200 p-8 flex flex-col items-center gap-2 hover:bg-slate-100 transition-all rounded-sm">
@@ -945,14 +1342,17 @@ const IngestRecordModal: React.FC<{
                   <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
                     {selectedFile ? selectedFile.name : 'Select or Drop Institutional File'}
                   </p>
-                  <p className="text-[8px] text-slate-300 uppercase">PDF, JPG, PNG (Max 50MB)</p>
+                  <p className="text-[8px] text-slate-300 uppercase">PDF, JPG, PNG, DOCX, XLSX (Max 50MB)</p>
                 </div>
                 <input 
                   type="file" 
                   className="hidden" 
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) setSelectedFile(file);
+                    if (file) {
+                      setSelectedFile(file);
+                      if (!name) setName(file.name.replace(/\.[^/.]+$/, ""));
+                    }
                   }}
                 />
               </label>
@@ -969,7 +1369,8 @@ const IngestRecordModal: React.FC<{
           </div>
 
           <button 
-            disabled={submitting || isProcessing || !staffId}
+            type="submit"
+            disabled={submitting || isProcessing}
             className="w-full bg-slate-900 text-white py-5 font-black text-xs uppercase tracking-[0.3em] hover:bg-slate-800 transition-all disabled:opacity-50 ring-offset-4 ring-offset-white focus:ring-2 focus:ring-slate-900 flex items-center justify-center gap-4 shadow-[12px_12px_0px_0px_rgba(15,23,42,0.1)] active:shadow-none active:translate-x-[2px] active:translate-y-[2px]"
           >
             {submitting || isProcessing ? (
@@ -1135,25 +1536,53 @@ const NON_ACADEMIC_RANKS = [
 ];
 
 const DEPARTMENTS = [
-  'Civil Engineering Technology',
-  'Mechanical Engineering Technology',
-  'Electrical/Electronic Engineering Technology',
-  'Computer Engineering Technology',
-  'Science Laboratory Technology',
-  'Statistics',
-  'Computer Networks & Cloud Computing',
-  'Software & Web Development',
-  'Environmental Science & Management Technology',
-  'Urban & Regional Planning',
-  'Architectural Technology',
-  'Quantity Surveying',
-  'Library & Information Science',
-  'Mass Communication',
-  'Accountancy',
-  'Banking and Finance',
-  'Business Administration & Management',
-  'Public Administration',
-  'Office Technology & Management'
+  'ESTABLISHMENT',
+  'REGISTRY',
+  'BURSARY',
+  'ND Computer Science',
+  'ND Artificial Intelligence',
+  'ND Statistics',
+  'ND Science Laboratory Technology',
+  'HND SLT (Chemistry Option)',
+  'HND SLT (Biochemistry Option)',
+  'HND SLT (Microbiology Option)',
+  'HND SLT (Physics with Electronics Option)',
+  'HND SLT (Environmental Biology Option)',
+  'HND Statistics',
+  'HND Computer Network & Cloud Computing',
+  'HND Computer Science (Software & Web Development)',
+  'HND Cyber Security and Data Protection',
+  'ND Agricultural Technology (Applied Sciences)',
+  'ND Mechatronics Engineering Technology',
+  'ND Water Resources Engineering Technology',
+  'ND Computer Engineering Technology',
+  'HND Computer Engineering Technology',
+  'ND Civil Engineering Technology',
+  'ND Mechanical Engineering Technology',
+  'ND Renewable Energy Technology',
+  'HND Renewable Energy Engineering Technology',
+  'HND Electrical Electronics Engineering Technology (Electronics/Telecommunication Option)',
+  'HND Electrical Electronics Engineering Technology (Power & Machine Option)',
+  'HND Electrical Electronics Engineering Technology (Instrumentation and Control Option)',
+  'ND Petroleum & Oil and Gas Engineering Technology',
+  'ND Chemical Engineering Technology',
+  'ND Procurement and Supply Chain Management',
+  'ND Petroleum Marketing & Business Studies',
+  'ND Crime Management',
+  'HND Business Administration & Management',
+  'HND Accountancy',
+  'ND Business Administration and Management',
+  'ND Accountancy',
+  'ND Public Administration',
+  'ND Office Technology & Management',
+  'ND Building Technology',
+  'ND Surveying & Geo-informatics',
+  'ND Estate Management and Valuation',
+  'ND Urban & Regional Planning',
+  'ND Architectural Technology',
+  'ND Quantity Surveying',
+  'ND Library & Information Science',
+  'ND Mass Communication'
 ];
 
 const FUNCTIONAL_UNITS = [
@@ -1424,8 +1853,8 @@ const PersonnelRegistrationModal: React.FC<{
     }
   };
 
-  const ROLES: ERMSUser['role'][] = ['SUPER_ADMIN', 'REGISTRAR', 'ESTABLISHMENT_OFFICER', 'STAFF', 'AUDITOR'];
-  const DEPT_OPTIONS: ERMSUser['department'][] = ['ESTABLISHMENT', 'REGISTRY'];
+  const ROLES: ERMSUser['role'][] = ['SUPER_ADMIN', 'REGISTRAR', 'ESTABLISHMENT_OFFICER', 'STAFF', 'AUDITOR', 'BURSAR', 'BURSARY_OFFICER', 'ACCOUNTS_OFFICER'];
+  const DEPT_OPTIONS = DEPARTMENTS;
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
@@ -2159,8 +2588,6 @@ const DashboardView: React.FC<{
               <span className="text-[9px] font-black bg-slate-800 px-2 py-1 rounded-sm text-slate-400 tracking-[0.2em] uppercase">Audit Circle</span>
             </div>
             
-            <h3 className="text-xl font-black tracking-tight uppercase mb-2">Institutional Intelligence</h3>
-            <p className="text-slate-500 text-xs font-bold uppercase tracking-widest mb-6">Automated Policy Enforcement Loop</p>
             
             <div className="flex-1 bg-slate-950/50 rounded-sm border border-slate-800 p-5 mb-6 overflow-y-auto custom-scrollbar">
               {isAnalyzing ? (
@@ -2227,9 +2654,12 @@ const DocumentsView: React.FC<{
   onDownload: (file: ERMSFile) => void;
   userRole: string;
 }> = ({ files, onUpload, isUploading, onUpdateStatus, onDownload, userRole }) => {
-  const [filter, setFilter] = useState<'ALL' | 'ESTABLISHMENT' | 'REGISTRY'>('ALL');
+  const [filter, setFilter] = useState<'ALL' | 'ESTABLISHMENT' | 'REGISTRY' | 'BURSARY'>('ALL');
   
-  const filtered = files.filter(f => filter === 'ALL' || f.category === filter);
+  const filtered = files.filter(f => {
+    if (filter === 'ALL') return true;
+    return (f.category || '').toUpperCase() === filter;
+  });
 
   return (
     <motion.div 
@@ -2253,10 +2683,11 @@ const DocumentsView: React.FC<{
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
         {[
-          { label: 'Establishment Office', count: files.filter(f => f.category === 'ESTABLISHMENT').length, color: 'bg-amber-500', type: 'ESTABLISHMENT' },
-          { label: 'Registry Records', count: files.filter(f => f.category === 'REGISTRY').length, color: 'bg-blue-600', type: 'REGISTRY' },
+          { label: 'Establishment Office', count: files.filter(f => (f.category || '').toUpperCase() === 'ESTABLISHMENT').length, color: 'bg-amber-500', type: 'ESTABLISHMENT' },
+          { label: 'Registry Records', count: files.filter(f => (f.category || '').toUpperCase() === 'REGISTRY').length, color: 'bg-blue-600', type: 'REGISTRY' },
+          { label: 'Bursary Unit', count: files.filter(f => (f.category || '').toUpperCase() === 'BURSARY' || BURSARY_FILE_TYPES.includes(f.fileType)).length, color: 'bg-emerald-600', type: 'BURSARY' },
           { label: 'System Total', count: files.length, color: 'bg-slate-700', type: 'ALL' }
         ].map((cat, idx) => (
           <button 
@@ -2301,6 +2732,12 @@ const DocumentsView: React.FC<{
           >
             Registry
           </button>
+          <button 
+            onClick={() => setFilter('BURSARY')}
+            className={`px-4 py-2 text-[10px] font-black uppercase tracking-widest rounded-sm transition-all ${filter === 'BURSARY' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-200'}`}
+          >
+            Bursary
+          </button>
         </div>
         <div className="overflow-x-auto min-h-[500px]">
           <table className="w-full text-left">
@@ -2317,7 +2754,7 @@ const DocumentsView: React.FC<{
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-8 py-20 text-center text-slate-300 font-black text-xs uppercase tracking-[0.3em]">
+                  <td colSpan={6} className="px-8 py-20 text-center text-slate-300 font-black text-xs uppercase tracking-[0.3em]">
                     Scanning Logical Storage... No Objects Found
                   </td>
                 </tr>
@@ -2490,6 +2927,255 @@ const AuditLogView: React.FC<{ logs: AuditLog[] }> = ({ logs }) => {
           </tbody>
         </table>
       </div>
+    </motion.div>
+  );
+};
+
+const BursaryView: React.FC<{
+  files: ERMSFile[];
+  onUpload: () => void;
+  isUploading: boolean;
+  onUpdateStatus: (id: string, status: ERMSFile['status'], comment?: string) => Promise<void>;
+  onDownload: (file: ERMSFile) => void;
+  userRole: string;
+  user?: ERMSUser | null;
+}> = ({ files, onUpload, isUploading, onUpdateStatus, onDownload, userRole, user }) => {
+  const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  const [reviewModalFile, setReviewModalFile] = useState<ERMSFile | null>(null);
+  const [reviewAction, setReviewAction] = useState<'APPROVED' | 'REJECTED' | 'RETURNED'>('APPROVED');
+  const [reviewComment, setReviewComment] = useState('');
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN' || (user?.email && ADMIN_EMAILS.some(e => e.toLowerCase() === user.email.toLowerCase()));
+  const userDept = (user?.department || user?.teamId || '').toUpperCase();
+  const canUploadBursary = isSuperAdmin || userDept === 'BURSARY' || user?.role === 'BURSAR' || user?.role === 'BURSARY_OFFICER' || user?.role === 'ACCOUNTS_OFFICER';
+
+  const bursaryFiles = useMemo(() => {
+    return files.filter(f => {
+      const isBursaryCat = (f.category || '').toUpperCase() === 'BURSARY';
+      const isBursaryDept = (f.department || '').toUpperCase() === 'BURSARY';
+      const isBursaryType = BURSARY_FILE_TYPES.includes(f.fileType);
+      return isBursaryCat || isBursaryDept || isBursaryType;
+    });
+  }, [files]);
+  
+  const filtered = bursaryFiles.filter(f => {
+    if (filterStatus === 'ALL') return true;
+    return f.status === filterStatus;
+  });
+
+  const totalBursaryFiles = bursaryFiles.length;
+  const pendingCount = bursaryFiles.filter(f => f.status === 'PENDING').length;
+  const approvedCount = bursaryFiles.filter(f => f.status === 'APPROVED').length;
+  const totalAmount = bursaryFiles.reduce((acc, f) => acc + (Number(f.amount) || 0), 0);
+
+  const handleReviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewModalFile) return;
+    setIsSubmittingReview(true);
+    try {
+      await onUpdateStatus(reviewModalFile.id, reviewAction, reviewComment);
+      setReviewModalFile(null);
+      setReviewComment('');
+      alert(`SUCCESS: Document status updated to ${reviewAction}.`);
+    } catch (err: any) {
+      alert(`ERROR: ${err.message}`);
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-8">
+      <div className="flex justify-between items-end border-b border-slate-200 pb-6">
+        <div>
+          <h2 className="text-3xl font-black tracking-tighter text-slate-900 uppercase">Bursary Unit & Financial Records</h2>
+          <p className="text-slate-500 font-medium text-sm mt-1">Management of institutional financial documents, payment vouchers, and budgetary approvals</p>
+          {!canUploadBursary && (
+            <div className="mt-2 inline-flex items-center gap-2 bg-amber-50 border border-amber-200 text-amber-800 px-3 py-1 text-[10px] font-black uppercase tracking-wider">
+              <ShieldAlert size={12} />
+              Notice: You are not assigned to the Bursary Unit or lack upload permissions for bursary documents.
+            </div>
+          )}
+        </div>
+        <div className="flex items-center gap-4">
+          <button 
+            onClick={() => {
+              if (!canUploadBursary) {
+                alert("Access Denied: You are not assigned to the Bursary Unit or lack upload permissions to ingest bursary records.");
+                return;
+              }
+              onUpload();
+            }}
+            className={`px-6 py-3 rounded-sm font-black text-xs uppercase tracking-widest transition-all flex items-center gap-2 shadow-[4px_4px_0px_0px_rgba(5,150,105,0.2)] ${
+              canUploadBursary ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+            }`}
+            title={canUploadBursary ? 'Ingest new bursary record' : 'You are not authorized to upload documents to the Bursary Unit.'}
+          >
+            <Upload size={14} />
+            Ingest Bursary Record
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <StatCard title="Bursary Documents" value={totalBursaryFiles.toString()} subValue="REGISTERED_RECORDS" color="bg-emerald-600" progress={80} />
+        <StatCard title="Pending Review" value={pendingCount.toString()} subValue="AWAITING_BURSAR" color="bg-amber-500" progress={30} />
+        <StatCard title="Approved Records" value={approvedCount.toString()} subValue="VERIFIED_STATE" color="bg-blue-600" progress={90} />
+        <StatCard title="Total Volume (NGN)" value={totalAmount.toLocaleString()} subValue="REGISTERED_FINANCIALS" color="bg-indigo-600" progress={100} />
+      </div>
+
+      <div className="bg-white border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+        <div className="bg-slate-50 border-b border-slate-200 p-3 flex gap-2 items-center justify-between">
+          <div className="flex gap-1">
+            {['ALL', 'PENDING', 'APPROVED', 'REJECTED', 'RETURNED'].map((status) => (
+              <button 
+                key={status}
+                onClick={() => setFilterStatus(status)}
+                className={`px-4 py-2 text-[10px] font-black uppercase tracking-widest rounded-sm transition-all ${filterStatus === status ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-200'}`}
+              >
+                {status}
+              </button>
+            ))}
+          </div>
+          <span className="text-[10px] font-mono text-slate-400 font-black">Total shown: [{filtered.length}]</span>
+        </div>
+
+        <div className="overflow-x-auto min-h-[400px]">
+          <table className="w-full text-left">
+            <thead>
+              <tr className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase border-b border-slate-200">
+                <th className="px-6 py-4 font-black tracking-widest">Document Title / Ref</th>
+                <th className="px-6 py-4 font-black tracking-widest">Category / Type</th>
+                <th className="px-6 py-4 font-black tracking-widest">Financial Year</th>
+                <th className="px-6 py-4 font-black tracking-widest">Amount</th>
+                <th className="px-6 py-4 font-black tracking-widest text-center">Approval State</th>
+                <th className="px-6 py-4 font-black tracking-widest text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-8 py-20 text-center text-slate-300 font-black text-xs uppercase tracking-[0.3em]">
+                    No Bursary records found matching the selected state.
+                  </td>
+                </tr>
+              ) : filtered.map((file) => (
+                <tr key={file.id} className="hover:bg-slate-50/80 transition-colors group">
+                  <td className="px-6 py-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 bg-emerald-100 text-emerald-700 flex items-center justify-center font-black rounded-sm text-xs">
+                        ₦
+                      </div>
+                      <div>
+                        <span className="text-[11px] font-black text-slate-900 block tracking-tight">{file.name}</span>
+                        <span className="text-[9px] text-slate-400 font-mono tracking-widest">REF-{file.paymentReference || file.id.slice(0, 8).toUpperCase()}</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-6 py-4">
+                    <span className="text-[10px] font-black text-slate-800 uppercase tracking-tight">
+                      {FILE_TYPE_LABELS[file.fileType] || 'Bursary Document'}
+                    </span>
+                  </td>
+                  <td className="px-6 py-4">
+                    <span className="text-[10px] font-mono text-slate-600 bg-slate-100 px-2 py-1 border border-slate-200">
+                      {file.financialYear || '2026/2027'}
+                    </span>
+                  </td>
+                  <td className="px-6 py-4 font-mono font-bold text-xs text-slate-900">
+                    {file.amount !== undefined ? `${file.currency || 'NGN'} ${Number(file.amount).toLocaleString()}` : 'N/A'}
+                  </td>
+                  <td className="px-6 py-4 text-center">
+                    <div className="inline-flex items-center gap-2 justify-center">
+                      <div className={`w-1.5 h-1.5 rounded-full ${
+                        file.status === 'APPROVED' ? 'bg-emerald-500' : 
+                        file.status === 'PENDING' ? 'bg-amber-500 animate-pulse' : 
+                        file.status === 'REJECTED' ? 'bg-rose-500' : 'bg-slate-400'
+                      }`}></div>
+                      <span className={`text-[9px] font-black uppercase tracking-widest ${
+                        file.status === 'APPROVED' ? 'text-emerald-700' : 
+                        file.status === 'PENDING' ? 'text-amber-700' : 
+                        file.status === 'REJECTED' ? 'text-rose-700' : 'text-slate-500'
+                      }`}>
+                        {file.status}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-6 py-4 text-right">
+                    <div className="flex items-center justify-end gap-2">
+                      <button 
+                        onClick={() => onDownload(file)}
+                        className="px-3 py-1.5 bg-slate-100 text-slate-600 font-black text-[9px] uppercase tracking-widest rounded-sm hover:bg-slate-900 hover:text-white transition-all shadow-sm flex items-center gap-1.5"
+                      >
+                        <Download size={12} />
+                        Download
+                      </button>
+                      {(userRole === 'BURSAR' || userRole === 'SUPER_ADMIN') && (
+                        <button 
+                          onClick={() => {
+                            setReviewModalFile(file);
+                            setReviewAction('APPROVED');
+                          }}
+                          className="px-3 py-1.5 bg-blue-600 text-white font-black text-[9px] uppercase tracking-widest rounded-sm hover:bg-blue-700 transition-all shadow-sm flex items-center gap-1"
+                        >
+                          Review
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {reviewModalFile && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+          <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="bg-white border-4 border-slate-900 w-full max-w-lg p-8 space-y-6">
+            <div className="flex justify-between items-start">
+              <div>
+                <h3 className="text-xl font-black uppercase tracking-tight">Review Financial Document</h3>
+                <p className="text-slate-500 text-xs font-mono">{reviewModalFile.name}</p>
+              </div>
+              <button onClick={() => setReviewModalFile(null)}><X size={20} /></button>
+            </div>
+            <form onSubmit={handleReviewSubmit} className="space-y-4">
+              <div className="space-y-1">
+                <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Decision Action</label>
+                <select 
+                  value={reviewAction} 
+                  onChange={(e) => setReviewAction(e.target.value as any)}
+                  className="w-full bg-slate-50 border border-slate-200 p-3 text-xs font-mono uppercase font-bold"
+                >
+                  <option value="APPROVED">Approve Document</option>
+                  <option value="REJECTED">Reject Document</option>
+                  <option value="RETURNED">Return for Correction</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Review Notes / Reasons</label>
+                <textarea 
+                  value={reviewComment}
+                  onChange={(e) => setReviewComment(e.target.value)}
+                  placeholder="Enter audit notes or instructions for the uploader..."
+                  rows={4}
+                  className="w-full bg-slate-50 border border-slate-200 p-3 text-xs font-mono outline-none"
+                  required
+                />
+              </div>
+              <button 
+                disabled={isSubmittingReview}
+                className="w-full bg-slate-900 text-white py-4 font-black text-xs uppercase tracking-widest hover:bg-slate-800 transition-all flex items-center justify-center gap-2"
+              >
+                {isSubmittingReview ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />}
+                Submit Review Decision
+              </button>
+            </form>
+          </motion.div>
+        </div>
+      )}
     </motion.div>
   );
 };

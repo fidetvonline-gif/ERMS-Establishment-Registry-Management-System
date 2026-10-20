@@ -146,6 +146,10 @@ BEGIN
     ALTER TABLE public.files ADD COLUMN IF NOT EXISTS version TEXT DEFAULT 'v1';
     ALTER TABLE public.files ADD COLUMN IF NOT EXISTS tags TEXT[] DEFAULT '{}';
     ALTER TABLE public.files ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}';
+    ALTER TABLE public.files ADD COLUMN IF NOT EXISTS amount NUMERIC;
+    ALTER TABLE public.files ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'NGN';
+    ALTER TABLE public.files ADD COLUMN IF NOT EXISTS financial_year TEXT;
+    ALTER TABLE public.files ADD COLUMN IF NOT EXISTS payment_reference TEXT;
     ALTER TABLE public.files ADD COLUMN IF NOT EXISTS download_url TEXT;
     ALTER TABLE public.files ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
     ALTER TABLE public.files ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
@@ -161,7 +165,8 @@ BEGIN
     ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
 
     -- Data migration: category to department mapping
-    UPDATE public.files SET department = category WHERE department IS NULL AND category IN ('ESTABLISHMENT', 'REGISTRY');
+    UPDATE public.files SET department = category WHERE department IS NULL AND category IN ('ESTABLISHMENT', 'REGISTRY', 'BURSARY');
+    UPDATE public.files SET category = 'BURSARY' WHERE (category IS NULL OR category = '') AND (department = 'BURSARY' OR file_type LIKE 'BUR_%' OR file_type IN ('PAYROLL', 'EXPENSE_REPORT', 'PURCHASE_ORDER', 'INVOICE'));
 
     -- SELF-HEALING: Ensure profiles exist for all auth users to prevent FK violations
     -- This helps if the app's sync logic was interrupted or failed RLS
@@ -185,7 +190,7 @@ BEGIN
 
 END $$;
 
--- Enable RLS (Row Level Security) - Simplified for this context
+-- Enable RLS (Row Level Security)
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.staff_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.files ENABLE ROW LEVEL SECURITY;
@@ -197,6 +202,7 @@ DROP POLICY IF EXISTS "Users can insert their own profiles" ON public.profiles;
 DROP POLICY IF EXISTS "Users can update their own profiles" ON public.profiles;
 DROP POLICY IF EXISTS "Admins can insert profiles" ON public.profiles;
 DROP POLICY IF EXISTS "Admins can update all profiles" ON public.profiles;
+DROP POLICY IF EXISTS "Admins can delete profiles" ON public.profiles;
 
 DROP POLICY IF EXISTS "Staff profiles are viewable by authorized roles" ON public.staff_profiles;
 DROP POLICY IF EXISTS "Establishment can manage staff profiles" ON public.staff_profiles;
@@ -205,23 +211,44 @@ DROP POLICY IF EXISTS "Files visibility based on role" ON public.files;
 DROP POLICY IF EXISTS "Files visibility based on role and department" ON public.files;
 DROP POLICY IF EXISTS "Users can insert their own files" ON public.files;
 DROP POLICY IF EXISTS "Admins can manage all files" ON public.files;
+DROP POLICY IF EXISTS "Authorized users can update files" ON public.files;
+DROP POLICY IF EXISTS "Admins can delete files" ON public.files;
 
 DROP POLICY IF EXISTS "Admins and Auditors can view logs" ON public.audit_logs;
 DROP POLICY IF EXISTS "Anyone can insert logs" ON public.audit_logs;
 
--- Create Policies
-CREATE POLICY "Public profiles are viewable by everyone" ON public.profiles FOR SELECT USING (true);
-CREATE POLICY "Users can insert their own profiles" ON public.profiles FOR INSERT WITH CHECK ((auth.uid())::text = uid::text);
-CREATE POLICY "Users can update their own profiles" ON public.profiles FOR UPDATE USING ((auth.uid())::text = uid::text);
-CREATE POLICY "Admins can insert profiles" ON public.profiles FOR INSERT WITH CHECK (EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role = 'SUPER_ADMIN'));
-CREATE POLICY "Admins can update all profiles" ON public.profiles FOR UPDATE USING (EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role = 'SUPER_ADMIN'));
+-- Profiles Policies
+CREATE POLICY "Public profiles are viewable by everyone" 
+ON public.profiles FOR SELECT USING (true);
 
+CREATE POLICY "Users can insert their own profiles" 
+ON public.profiles FOR INSERT WITH CHECK ((auth.uid())::text = uid::text);
+
+CREATE POLICY "Users can update their own profiles" 
+ON public.profiles FOR UPDATE USING ((auth.uid())::text = uid::text);
+
+CREATE POLICY "Admins can insert profiles" 
+ON public.profiles FOR INSERT WITH CHECK (
+    EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role = 'SUPER_ADMIN')
+);
+
+CREATE POLICY "Admins can update all profiles" 
+ON public.profiles FOR UPDATE USING (
+    EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role = 'SUPER_ADMIN')
+);
+
+CREATE POLICY "Admins can delete profiles" 
+ON public.profiles FOR DELETE USING (
+    EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role = 'SUPER_ADMIN')
+);
+
+-- Staff Profiles Policies (Accessible by Establishment, Registrar, Bursary, Auditor, and Super Admin)
 CREATE POLICY "Staff profiles are viewable by authorized roles" 
 ON public.staff_profiles FOR SELECT 
 USING (EXISTS (
     SELECT 1 FROM public.profiles 
     WHERE uid::text = (auth.uid())::text 
-    AND (role = 'SUPER_ADMIN' OR role = 'AUDITOR' OR (role IN ('ESTABLISHMENT_OFFICER', 'REGISTRAR') AND (department IS NULL OR department = public.staff_profiles.department)))
+    AND (role IN ('SUPER_ADMIN', 'AUDITOR', 'ESTABLISHMENT_OFFICER', 'REGISTRAR', 'BURSAR', 'BURSARY_OFFICER', 'ACCOUNTS_OFFICER'))
 ));
 
 CREATE POLICY "Establishment can manage staff profiles" 
@@ -229,34 +256,67 @@ ON public.staff_profiles FOR ALL
 USING (EXISTS (
     SELECT 1 FROM public.profiles 
     WHERE uid::text = (auth.uid())::text 
-    AND (role = 'SUPER_ADMIN' OR (role = 'ESTABLISHMENT_OFFICER' AND (department IS NULL OR department = public.staff_profiles.department)))
+    AND (role IN ('SUPER_ADMIN', 'ESTABLISHMENT_OFFICER'))
 ));
 
+-- Files Policies
+-- 1. SELECT: Super Admin views ALL units; Bursary roles view Bursary records; Establishment views Establishment; Registry views Registry; Auditor views all; Owner views own.
 CREATE POLICY "Files visibility based on role and department" 
 ON public.files FOR SELECT 
 USING (
+    -- Super Admin has universal access across all units
+    EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role = 'SUPER_ADMIN') OR
+    -- File owner can always access their uploaded documents
+    (owner_id::text = (auth.uid())::text) OR
+    -- Auditor has read-only institutional access across all units
+    EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role = 'AUDITOR') OR
+    -- Registry unit officers access registry documents
+    (EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND (role = 'REGISTRAR' OR department = 'REGISTRY' OR team_id = 'REGISTRY')) 
+     AND (UPPER(category) = 'REGISTRY' OR UPPER(department) = 'REGISTRY')) OR
+    -- Establishment unit officers access establishment documents
+    (EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND (role = 'ESTABLISHMENT_OFFICER' OR department = 'ESTABLISHMENT' OR team_id = 'ESTABLISHMENT')) 
+     AND (UPPER(category) = 'ESTABLISHMENT' OR UPPER(department) = 'ESTABLISHMENT')) OR
+    -- Bursary unit officers and accounts staff access all Bursary documents
+    (EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND (role IN ('BURSAR', 'BURSARY_OFFICER', 'ACCOUNTS_OFFICER') OR department = 'BURSARY' OR team_id = 'BURSARY')) 
+     AND (UPPER(category) = 'BURSARY' OR UPPER(department) = 'BURSARY' OR file_type LIKE 'BUR_%' OR file_type IN ('PAYROLL', 'EXPENSE_REPORT', 'PURCHASE_ORDER', 'INVOICE')))
+);
+
+-- 2. INSERT: Authenticated users can insert files where they are the owner
+CREATE POLICY "Users can insert their own files" 
+ON public.files FOR INSERT WITH CHECK (
+    (auth.uid())::text = owner_id::text
+);
+
+-- 3. UPDATE: Super Admins, Owners, and Authorized Unit Officers can update file records
+CREATE POLICY "Authorized users can update files" 
+ON public.files FOR UPDATE USING (
     EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role = 'SUPER_ADMIN') OR
     (owner_id::text = (auth.uid())::text) OR
     (EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND (
-        role = 'AUDITOR' OR 
-        (role IN ('REGISTRAR', 'ESTABLISHMENT_OFFICER') AND (department IS NULL OR department = public.files.department))
+        role IN ('BURSAR', 'BURSARY_OFFICER', 'ACCOUNTS_OFFICER', 'ESTABLISHMENT_OFFICER', 'REGISTRAR')
     )))
 );
 
-CREATE POLICY "Users can insert their own files" ON public.files FOR INSERT WITH CHECK (
-    (auth.uid())::text = owner_id::text AND
-    (department IS NULL OR department = (SELECT department FROM public.profiles WHERE uid::text = (auth.uid())::text))
+-- 4. DELETE: Super Admin can manage and purge file records
+CREATE POLICY "Admins can manage all files" 
+ON public.files FOR DELETE USING (
+    EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role = 'SUPER_ADMIN')
 );
-CREATE POLICY "Admins can manage all files" ON public.files FOR ALL USING (EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role = 'SUPER_ADMIN'));
 
--- Audit log policies
-CREATE POLICY "Admins and Auditors can view logs" ON public.audit_logs FOR SELECT USING (
+-- Audit Log Policies
+CREATE POLICY "Admins and Auditors can view logs" 
+ON public.audit_logs FOR SELECT USING (
     EXISTS (SELECT 1 FROM public.profiles WHERE uid::text = (auth.uid())::text AND role IN ('SUPER_ADMIN', 'AUDITOR'))
 );
-CREATE POLICY "Anyone can insert logs" ON public.audit_logs FOR INSERT WITH CHECK (true);
+
+CREATE POLICY "Anyone can insert logs" 
+ON public.audit_logs FOR INSERT WITH CHECK (true);
 
 -- Indices for performance
 CREATE INDEX IF NOT EXISTS idx_files_staff_id ON public.files(staff_id);
+CREATE INDEX IF NOT EXISTS idx_files_category ON public.files(category);
+CREATE INDEX IF NOT EXISTS idx_files_department ON public.files(department);
+CREATE INDEX IF NOT EXISTS idx_files_owner_id ON public.files(owner_id);
 CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON public.audit_logs(timestamp);
 CREATE INDEX IF NOT EXISTS idx_profiles_uid ON public.profiles(uid);
 CREATE INDEX IF NOT EXISTS idx_staff_profiles_id ON public.staff_profiles(staff_id);
