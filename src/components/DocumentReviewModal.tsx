@@ -161,6 +161,58 @@ export const DocumentReviewModal: React.FC<DocumentReviewModalProps> = ({
     window.open(blobUrl, '_blank');
   };
 
+  const handlePrint = () => {
+    if (rawUrl && (isImage || isPdf)) {
+      const win = window.open(rawUrl, '_blank');
+      if (win) {
+        setTimeout(() => {
+          win.print();
+        }, 600);
+      }
+      return;
+    }
+
+    const printWindow = window.open('', '_blank');
+    if (printWindow) {
+      printWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <title>${file.name} - ERMS Record Print</title>
+            <style>
+              body { font-family: 'Courier New', Courier, monospace; padding: 40px; color: #000; background: #fff; }
+              .header { border-bottom: 2px solid #000; padding-bottom: 20px; margin-bottom: 20px; text-align: center; }
+              .row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dotted #ccc; font-size: 12px; }
+              .content { margin-top: 20px; padding: 15px; border: 1px solid #000; font-size: 13px; line-height: 1.5; }
+              @media print { body { padding: 0; } }
+            </style>
+          </head>
+          <body>
+            <div class="header">
+              <h2>ESTABLISHMENT & REGISTRY MANAGEMENT SYSTEM (ERMS)</h2>
+              <p>OFFICIAL INSTITUTIONAL DOCUMENT DOSSIER</p>
+            </div>
+            <div class="row"><strong>Record Name:</strong> <span>${file.name}</span></div>
+            <div class="row"><strong>Reference ID:</strong> <span>REF-${file.id.toUpperCase()}</span></div>
+            <div class="row"><strong>Division:</strong> <span>${file.category}</span></div>
+            <div class="row"><strong>Classification:</strong> <span>${file.classification || 'PERMANENT'}</span></div>
+            <div class="row"><strong>Status:</strong> <span>${file.status}</span></div>
+            <div class="row"><strong>Associated Staff:</strong> <span>${file.staffName || file.staffId || 'N/A'}</span></div>
+            <div class="row"><strong>Timestamp:</strong> <span>${new Date(file.createdAt).toUTCString()}</span></div>
+            <div class="content">
+              <strong>Version Remarks / Content Summary:</strong><br/><br/>
+              ${file.versionComment || 'Official archived institutional record.'}
+            </div>
+            <script>
+              window.onload = function() { window.print(); };
+            </script>
+          </body>
+        </html>
+      `);
+      printWindow.document.close();
+    }
+  };
+
   const handleDecisionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!onUpdateStatus) return;
@@ -219,6 +271,14 @@ export const DocumentReviewModal: React.FC<DocumentReviewModalProps> = ({
 
           {/* Quick Actions */}
           <div className="flex items-center gap-2">
+            <button
+              onClick={handlePrint}
+              className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-sm text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors border border-slate-700"
+              title="Print document or metadata dossier"
+            >
+              <Printer size={13} />
+              Print
+            </button>
             <button
               onClick={handleOpenInNewTab}
               className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-sm text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors border border-slate-700"
