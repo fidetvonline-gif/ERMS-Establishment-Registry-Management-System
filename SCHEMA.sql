@@ -320,3 +320,52 @@ CREATE INDEX IF NOT EXISTS idx_files_owner_id ON public.files(owner_id);
 CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON public.audit_logs(timestamp);
 CREATE INDEX IF NOT EXISTS idx_profiles_uid ON public.profiles(uid);
 CREATE INDEX IF NOT EXISTS idx_staff_profiles_id ON public.staff_profiles(staff_id);
+
+-- 5. Admin Direct Password Reset RPC
+-- Allows Super Administrators to directly reset a user's password in auth.users
+CREATE OR REPLACE FUNCTION public.admin_reset_user_password(target_email TEXT, new_password TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth, extensions
+AS $$
+DECLARE
+    caller_role TEXT;
+    target_uid UUID;
+BEGIN
+    -- Verify the caller is an active Super Admin
+    SELECT role INTO caller_role 
+    FROM public.profiles 
+    WHERE uid = auth.uid() AND is_active = true;
+
+    IF caller_role != 'SUPER_ADMIN' AND NOT EXISTS (
+        SELECT 1 FROM public.profiles 
+        WHERE uid = auth.uid() 
+        AND LOWER(email) IN ('fidetvonline@gmail.com', 'fidelissibe@gmail.com')
+    ) THEN
+        RAISE EXCEPTION 'Access Denied: Only Super Administrators can reset user passwords.';
+    END IF;
+
+    -- Validate minimum password length
+    IF LENGTH(new_password) < 6 THEN
+        RAISE EXCEPTION 'Password must be at least 6 characters long.';
+    END IF;
+
+    -- Verify target user exists in auth.users
+    SELECT id INTO target_uid FROM auth.users WHERE LOWER(email) = LOWER(target_email);
+    IF target_uid IS NULL THEN
+        RAISE EXCEPTION 'User with email % not found in auth records.', target_email;
+    END IF;
+
+    -- Update encrypted password in auth.users
+    UPDATE auth.users
+    SET encrypted_password = crypt(new_password, gen_salt('bf')),
+        updated_at = NOW()
+    WHERE id = target_uid;
+
+    RETURN TRUE;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_reset_user_password(TEXT, TEXT) TO authenticated;
+

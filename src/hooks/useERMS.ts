@@ -5,14 +5,18 @@ export type ERMSFileType =
   | 'PERSONNEL' | 'NOMINAL_ROLL' | 'RECRUITMENT' | 'APPOINTMENT' | 'PROMOTION' 
   | 'LEAVE' | 'DISCIPLINE' | 'PENSION' | 'TRAINING' | 'PAYROLL' 
   | 'POSTING' | 'POLICY' | 'EVALUATION' | 'ATTENDANCE' | 'WELFARE' 
-  | 'COMMITTEE' | 'CORRESPONDENCE' | 'CONFIDENTIAL' | 'REGISTRY_LOGS' | 'INDUSTRIAL_RELATIONS';
+  | 'COMMITTEE' | 'CORRESPONDENCE' | 'CONFIDENTIAL' | 'REGISTRY_LOGS' | 'INDUSTRIAL_RELATIONS'
+  | 'BUR_BUDGET_PLANNING' | 'BUR_PAYMENT_VOUCHERS' | 'BUR_PAYROLL_SALARIES' | 'BUR_STUDENT_FINANCIAL' | 'BUR_ACCOUNTING_BANKING'
+  | 'BUR_REVENUE_INCOME' | 'BUR_AUDIT_COMPLIANCE' | 'BUR_PROCUREMENT_SUPPLIER' | 'BUR_FINANCIAL_CORRESPONDENCE' | 'BUR_GRANTS_SCHOLARSHIPS'
+  | 'BUR_ASSET_ACCOUNTING' | 'BUR_TAX_REMITTANCES' | 'BUR_INSURANCE_RISK' | 'BUR_FINANCIAL_REPORTS' | 'BUR_ARCHIVED_LEGACY'
+  | 'BUDGET' | 'PAYMENT_VOUCHER' | 'PAYMENT_REQUEST' | 'RECEIPT' | 'INVOICE' | 'STUDENT_REFUND' | 'SCHOLARSHIP' | 'SUPPLIER_PAYMENT' | 'FINANCIAL_APPROVAL' | 'EXPENDITURE_REPORT' | 'REVENUE' | 'AUDIT_RECONCILIATION' | 'BURSARY_DOCUMENT';
 
 export interface ERMSUser {
   uid: string;
   email: string;
   displayName: string;
-  role: 'SUPER_ADMIN' | 'REGISTRAR' | 'ESTABLISHMENT_OFFICER' | 'BURSARY_OFFICER' | 'STAFF' | 'AUDITOR';
-  department?: 'ESTABLISHMENT' | 'REGISTRY' | 'BURSARY';
+  role: 'SUPER_ADMIN' | 'REGISTRAR' | 'ESTABLISHMENT_OFFICER' | 'STAFF' | 'AUDITOR' | 'BURSAR' | 'BURSARY_OFFICER' | 'ACCOUNTS_OFFICER';
+  department?: string;
   isActive: boolean;
   teamId?: string;
   createdAt: string;
@@ -24,7 +28,7 @@ export interface ERMSFile {
   category: 'ESTABLISHMENT' | 'REGISTRY' | 'BURSARY';
   department?: string;
   fileType: ERMSFileType;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'ARCHIVED';
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'RETURNED' | 'ARCHIVED';
   ownerId: string;
   staffId?: string;
   staffName?: string;
@@ -34,6 +38,10 @@ export interface ERMSFile {
   versionComment?: string;
   tags: string[];
   metadata?: any;
+  amount?: number;
+  currency?: string;
+  financialYear?: string;
+  paymentReference?: string;
   downloadUrl?: string;
   createdAt: string;
   updatedAt: string;
@@ -77,6 +85,9 @@ export function useERMS() {
   const [files, setFiles] = useState<ERMSFile[]>([]);
   const [staffProfiles, setStaffProfiles] = useState<StaffRecord[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [isPasswordRecoveryMode, setIsPasswordRecoveryMode] = useState<boolean>(() => {
+    return typeof window !== 'undefined' && window.location.hash.includes('type=recovery');
+  });
 
   // Helper to map data from Supabase to ERMSUser (handles snake_case vs camelCase)
   const mapDataToUser = (data: any): ERMSUser => {
@@ -162,7 +173,10 @@ export function useERMS() {
     });
 
     // Auth listener
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecoveryMode(true);
+      }
       if (session) {
         fetchProfile(session.user.id);
       } else {
@@ -370,6 +384,143 @@ export function useERMS() {
       details: `Pre-registered user: ${data.displayName} (${data.email}) as ${data.role}`,
       timestamp: new Date().toISOString()
     }]);
+  };
+
+  const deleteUser = async (uidOrEmail: string) => {
+    if (!user || user.role !== 'SUPER_ADMIN') throw new Error('Unauthorized: Requires Super Admin privileges');
+    
+    // Find target user to get details for audit and file cleanup
+    const target = allUsers.find(u => (u.uid && u.uid === uidOrEmail) || u.email.toLowerCase() === uidOrEmail.toLowerCase());
+    const emailToLog = target?.email || uidOrEmail;
+
+    // Delete associated files owned by this user
+    if (target?.uid) {
+      await supabase.from('files').delete().eq('owner_id', target.uid);
+    }
+
+    let deleteQuery = supabase.from('profiles').delete();
+    if (target?.uid) {
+      deleteQuery = deleteQuery.eq('uid', target.uid);
+    } else {
+      deleteQuery = deleteQuery.eq('email', emailToLog.toLowerCase());
+    }
+
+    const { error } = await deleteQuery;
+    if (error) {
+      console.error('Supabase Delete Error:', error);
+      throw new Error(`Database error deleting user: ${error.message}`);
+    }
+
+    await supabase.from('audit_logs').insert([{
+      user_id: user.uid,
+      user_name: user.displayName,
+      action: 'USER_DELETION',
+      resource_type: 'PROFILE',
+      resource_id: emailToLog,
+      details: `Permanently removed user account: ${emailToLog}`,
+      timestamp: new Date().toISOString()
+    }]);
+
+    fetchAllUsers();
+  };
+
+  const deleteMultipleUsers = async (idsOrEmails: string[]) => {
+    if (!user || user.role !== 'SUPER_ADMIN') throw new Error('Unauthorized');
+    for (const item of idsOrEmails) {
+      await deleteUser(item);
+    }
+  };
+
+  const adminResetPassword = async (targetEmail: string, newPassword?: string): Promise<{ success: boolean; method: 'DIRECT' | 'EMAIL'; message: string }> => {
+    if (!user || user.role !== 'SUPER_ADMIN') {
+      throw new Error('Unauthorized: Only Super Administrators can reset user passwords.');
+    }
+
+    const cleanEmail = targetEmail.trim().toLowerCase();
+
+    // Direct password update via Supabase RPC if newPassword is provided
+    if (newPassword && newPassword.trim().length >= 6) {
+      try {
+        const { data, error } = await supabase.rpc('admin_reset_user_password', {
+          target_email: cleanEmail,
+          new_password: newPassword.trim()
+        });
+
+        if (!error && data === true) {
+          await supabase.from('audit_logs').insert([{
+            user_id: user.uid,
+            user_name: user.displayName,
+            action: 'ADMIN_PASSWORD_RESET_DIRECT',
+            resource_type: 'USER_AUTH',
+            resource_id: cleanEmail,
+            details: `Direct password reset applied for user: ${cleanEmail}`,
+            timestamp: new Date().toISOString()
+          }]);
+
+          return {
+            success: true,
+            method: 'DIRECT',
+            message: `Password for ${cleanEmail} has been directly updated in the database.`
+          };
+        }
+        if (error) {
+          console.warn('Direct RPC password reset returned error, falling back to email reset link:', error);
+        }
+      } catch (rpcErr) {
+        console.warn('Direct RPC execution failed:', rpcErr);
+      }
+    }
+
+    // Fallback or explicit email reset link
+    const redirectUrl = typeof window !== 'undefined' ? `${window.location.origin}/#reset-password` : undefined;
+    const { error: emailErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: redirectUrl
+    });
+
+    if (emailErr) {
+      throw new Error(`Failed to send password recovery email: ${emailErr.message}`);
+    }
+
+    await supabase.from('audit_logs').insert([{
+      user_id: user.uid,
+      user_name: user.displayName,
+      action: 'ADMIN_PASSWORD_RESET_LINK',
+      resource_type: 'USER_AUTH',
+      resource_id: cleanEmail,
+      details: `Password recovery reset link dispatched to: ${cleanEmail}`,
+      timestamp: new Date().toISOString()
+    }]);
+
+    return {
+      success: true,
+      method: 'EMAIL',
+      message: `Password recovery reset email successfully dispatched to ${cleanEmail}.`
+    };
+  };
+
+  const sendPasswordResetEmail = async (email: string) => {
+    const redirectUrl = typeof window !== 'undefined' ? `${window.location.origin}/#reset-password` : undefined;
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+      redirectTo: redirectUrl
+    });
+    if (error) throw error;
+  };
+
+  const updateUserPassword = async (newPassword: string) => {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) throw error;
+
+    if (user) {
+      await supabase.from('audit_logs').insert([{
+        user_id: user.uid,
+        user_name: user.displayName,
+        action: 'PASSWORD_UPDATE',
+        resource_type: 'USER_AUTH',
+        resource_id: user.uid,
+        details: 'User successfully updated their password.',
+        timestamp: new Date().toISOString()
+      }]);
+    }
   };
 
   const fetchFiles = async () => {
@@ -772,6 +923,13 @@ export function useERMS() {
     preRegisterUser,
     createStaffProfile,
     deleteStaffProfile,
+    deleteUser,
+    deleteMultipleUsers,
+    adminResetPassword,
+    sendPasswordResetEmail,
+    updateUserPassword,
+    isPasswordRecoveryMode,
+    setIsPasswordRecoveryMode,
     fetchStaffProfiles
   };
 }

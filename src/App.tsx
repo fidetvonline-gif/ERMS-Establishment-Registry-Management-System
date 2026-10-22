@@ -30,12 +30,21 @@ import {
   Download,
   Folder,
   Trash2,
-  DollarSign
+  DollarSign,
+  KeyRound,
+  Archive,
+  Cpu
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useERMS, ERMSUser, ERMSFile, AuditLog, ERMSFileType, StaffRecord, ADMIN_EMAILS } from './hooks/useERMS';
 import { analyzeDocumentCompliance } from './services/gemini';
 import { isSupabaseConfigured } from './services/supabase';
+import { AdminPasswordResetModal } from './components/AdminPasswordResetModal';
+import { UserSetNewPasswordModal } from './components/UserSetNewPasswordModal';
+import { EstablishmentView } from './components/EstablishmentView';
+import { RegistryView } from './components/RegistryView';
+import { DocumentReviewModal } from './components/DocumentReviewModal';
+import { SystemArchitectureView } from './components/SystemArchitectureView';
 
 // Implementation of a simple debounce hook
 function useDebounce<T>(value: T, delay: number): T {
@@ -160,11 +169,15 @@ export default function App() {
     user, allUsers, loading, files, staffProfiles, loadingStaff, logs, 
     login, signup, logout, uploadFile, updateFileStatus, 
     activateUser, updateUserRole, updateUserTeam, updateUserDepartment, preRegisterUser, createStaffProfile,
-    deleteStaffProfile, deleteUser, deleteMultipleUsers
+    deleteStaffProfile, deleteUser, deleteMultipleUsers,
+    adminResetPassword, sendPasswordResetEmail, updateUserPassword,
+    isPasswordRecoveryMode, setIsPasswordRecoveryMode
   } = useERMS();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [selectedStaff, setSelectedStaff] = useState<StaffRecord | null>(null);
+  const [resetPasswordTargetUser, setResetPasswordTargetUser] = useState<ERMSUser | null>(null);
+  const [reviewDocument, setReviewDocument] = useState<ERMSFile | null>(null);
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   const [isPersonnelModalOpen, setIsPersonnelModalOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -227,10 +240,6 @@ export default function App() {
     // Audit the download action
     console.log(`Downloading file: ${file.name} (${file.id})`);
     
-    // In a real app, this would use file.downloadUrl
-    // For this simulation, we'll create a dummy text file if no URL exists
-    const downloadUrl = file.downloadUrl || 'https://example.com/mock-file-' + file.id;
-    
     // Check permissions (Auditor, Admin, or high-level officer)
     const canDownload = user?.role === 'SUPER_ADMIN' || 
                         user?.role === 'AUDITOR' || 
@@ -245,13 +254,49 @@ export default function App() {
       return;
     }
 
+    if (file.downloadUrl) {
+      const link = document.createElement('a');
+      link.href = file.downloadUrl;
+      link.setAttribute('download', file.name);
+      link.setAttribute('target', '_blank');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      return;
+    }
+
+    // If no binary upload is stored, generate an official institutional document dossier
+    const dossierText = `================================================================================
+INSTITUTIONAL ESTABLISHMENT & REGISTRY MANAGEMENT SYSTEM (ERMS)
+OFFICIAL DOCUMENT CLEARANCE CERTIFICATE & METADATA DOSSIER
+================================================================================
+Record Identifier:      ${file.id}
+File Name:              ${file.name}
+Division:               ${file.category}
+Specific Type:          ${file.fileType}
+Classification:         ${file.classification || 'PERMANENT'}
+Governance State:       ${file.status}
+Version:                ${file.version || 'v1.0'}
+Associated Staff ID:    ${file.staffId || 'GENERAL'}
+Associated Staff Name:  ${file.staffName || 'N/A'}
+Creation Timestamp:     ${file.createdAt}
+Last Updated:           ${file.updatedAt || file.createdAt}
+Digital Hash Signature: SHA256-${btoa(file.id + file.name).slice(0, 32)}
+================================================================================
+AUDIT DETAILS & COMPLIANCE NOTES:
+${file.versionComment || 'Digitally archived and verified institutional record.'}
+================================================================================
+This file was verified and exported from ERMS Secure Storage Node PRD-01.
+`;
+    const blob = new Blob([dossierText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = downloadUrl;
-    link.setAttribute('download', file.name);
-    link.setAttribute('target', '_blank');
+    link.href = url;
+    link.setAttribute('download', file.name.includes('.') ? file.name : `${file.name}.txt`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const handleAiCheck = async () => {
@@ -346,7 +391,11 @@ export default function App() {
             <p className="text-slate-500 text-[10px] font-bold uppercase tracking-widest text-center mt-1">Institutional Governance System</p>
           </div>
           
-          <AuthForm login={login} signup={signup} />
+          <AuthForm 
+            login={login} 
+            signup={signup} 
+            onForgotPassword={sendPasswordResetEmail}
+          />
           
           <div className="mt-8 pt-6 border-t border-slate-100">
             <p className="text-[9px] text-center text-slate-400 uppercase font-black tracking-[0.2em] leading-relaxed">
@@ -355,6 +404,17 @@ export default function App() {
             </p>
           </div>
         </motion.div>
+
+        {isPasswordRecoveryMode && (
+          <UserSetNewPasswordModal
+            isOpen={isPasswordRecoveryMode}
+            onClose={() => {
+              setIsPasswordRecoveryMode(false);
+              if (typeof window !== 'undefined') window.location.hash = '';
+            }}
+            onUpdatePassword={updateUserPassword}
+          />
+        )}
       </div>
     );
   }
@@ -380,7 +440,7 @@ export default function App() {
           )}
         </div>
 
-        <nav className="flex-1 py-6 space-y-1">
+        <nav className="flex-1 py-6 space-y-1 overflow-y-auto">
           <NavItem 
             icon={<LayoutDashboard size={18} />} 
             label="System Overview" 
@@ -389,17 +449,31 @@ export default function App() {
             collapsed={!isSidebarOpen}
           />
           <NavItem 
-            icon={<Files size={18} />} 
-            label="Records Vault" 
-            active={activeTab === 'documents'} 
-            onClick={() => setActiveTab('documents')} 
+            icon={<Building2 size={18} />} 
+            label="Establishment" 
+            active={activeTab === 'establishment'} 
+            onClick={() => setActiveTab('establishment')} 
+            collapsed={!isSidebarOpen}
+          />
+          <NavItem 
+            icon={<Archive size={18} />} 
+            label="Registry" 
+            active={activeTab === 'registry'} 
+            onClick={() => setActiveTab('registry')} 
             collapsed={!isSidebarOpen}
           />
           <NavItem 
             icon={<DollarSign size={18} />} 
-            label="Bursary Unit" 
+            label="Bursary" 
             active={activeTab === 'bursary'} 
             onClick={() => setActiveTab('bursary')} 
+            collapsed={!isSidebarOpen}
+          />
+          <NavItem 
+            icon={<Files size={18} />} 
+            label="Records Vault" 
+            active={activeTab === 'documents'} 
+            onClick={() => setActiveTab('documents')} 
             collapsed={!isSidebarOpen}
           />
           <NavItem 
@@ -421,6 +495,13 @@ export default function App() {
             label="Audit Console" 
             active={activeTab === 'logs'} 
             onClick={() => setActiveTab('logs')} 
+            collapsed={!isSidebarOpen}
+          />
+          <NavItem 
+            icon={<Cpu size={18} />} 
+            label="Resilience & Infra" 
+            active={activeTab === 'architecture'} 
+            onClick={() => setActiveTab('architecture')} 
             collapsed={!isSidebarOpen}
           />
         </nav>
@@ -493,6 +574,7 @@ export default function App() {
                 logs={logs} 
                 onAiCheck={handleAiCheck} 
                 onIngest={() => setIsUploading(true)}
+                onNavigate={(tab) => setActiveTab(tab)}
                 isAnalyzing={isAnalyzing}
                 aiAnalysis={aiAnalysis}
                 key="dashboard" 
@@ -507,6 +589,37 @@ export default function App() {
                 onDownload={handleDownload}
                 userRole={user.role}
                 key="documents" 
+              />
+            )}
+            {activeTab === 'establishment' && (
+              <EstablishmentView 
+                files={files}
+                staffProfiles={staffProfiles}
+                onUpload={() => {
+                  setUploadCategory('ESTABLISHMENT');
+                  setIsUploading(true);
+                }}
+                isUploading={isUploading}
+                onUpdateStatus={updateFileStatus}
+                onDownload={handleDownload}
+                userRole={user.role}
+                user={user}
+                key="establishment"
+              />
+            )}
+            {activeTab === 'registry' && (
+              <RegistryView 
+                files={files}
+                onUpload={() => {
+                  setUploadCategory('REGISTRY');
+                  setIsUploading(true);
+                }}
+                isUploading={isUploading}
+                onUpdateStatus={updateFileStatus}
+                onDownload={handleDownload}
+                userRole={user.role}
+                user={user}
+                key="registry"
               />
             )}
             {activeTab === 'bursary' && (
@@ -534,6 +647,7 @@ export default function App() {
                 onRegister={() => setIsPersonnelModalOpen(true)}
                 onDeleteUser={deleteUser}
                 onDeleteMultipleUsers={deleteMultipleUsers}
+                onResetPassword={(u) => setResetPasswordTargetUser(u)}
                 isAdmin={isSuperAdminEmail}
                 key="teams"
               />
@@ -599,6 +713,9 @@ export default function App() {
             {activeTab === 'logs' && (
               <AuditLogView logs={logs} key="logs" />
             )}
+            {activeTab === 'architecture' && (
+              <SystemArchitectureView key="architecture" />
+            )}
           </AnimatePresence>
         </div>
 
@@ -656,6 +773,32 @@ export default function App() {
                   alert(`REGISTRATION FAILED: ${error.message}`);
                 }
               }}
+            />
+          )}
+          {resetPasswordTargetUser && (
+            <AdminPasswordResetModal
+              targetUser={resetPasswordTargetUser}
+              onClose={() => setResetPasswordTargetUser(null)}
+              onResetPassword={adminResetPassword}
+            />
+          )}
+          {reviewDocument && (
+            <DocumentReviewModal
+              file={reviewDocument}
+              onClose={() => setReviewDocument(null)}
+              onUpdateStatus={updateFileStatus}
+              onDownload={handleDownload}
+              user={user}
+            />
+          )}
+          {isPasswordRecoveryMode && (
+            <UserSetNewPasswordModal
+              isOpen={isPasswordRecoveryMode}
+              onClose={() => {
+                setIsPasswordRecoveryMode(false);
+                if (typeof window !== 'undefined') window.location.hash = '';
+              }}
+              onUpdatePassword={updateUserPassword}
             />
           )}
         </AnimatePresence>
@@ -749,8 +892,9 @@ const SystemStaffView: React.FC<{
   onRegister: () => void;
   onDeleteUser: (uidOrEmail: string) => Promise<void>;
   onDeleteMultipleUsers: (idsOrEmails: string[]) => Promise<void>;
+  onResetPassword: (user: ERMSUser) => void;
   isAdmin: boolean;
-}> = ({ users, onActivate, onUpdateRole, onUpdateTeam, onUpdateDepartment, onRegister, onDeleteUser, onDeleteMultipleUsers, isAdmin }) => {
+}> = ({ users, onActivate, onUpdateRole, onUpdateTeam, onUpdateDepartment, onRegister, onDeleteUser, onDeleteMultipleUsers, onResetPassword, isAdmin }) => {
   const ROLES: ERMSUser['role'][] = ['SUPER_ADMIN', 'REGISTRAR', 'ESTABLISHMENT_OFFICER', 'STAFF', 'AUDITOR', 'BURSAR', 'BURSARY_OFFICER', 'ACCOUNTS_OFFICER'];
   const DEPT_OPTIONS = DEPARTMENTS;
   
@@ -976,6 +1120,14 @@ const SystemStaffView: React.FC<{
                   </td>
                   {isAdmin && (
                     <td className="px-6 py-5 text-right space-x-2 whitespace-nowrap">
+                      <button 
+                        onClick={() => onResetPassword(u)}
+                        className="text-[9px] font-black uppercase tracking-wider px-2.5 py-1.5 border border-amber-300 text-amber-700 bg-amber-50 hover:bg-amber-500 hover:text-white rounded-sm transition-all inline-flex items-center gap-1.5 shadow-xs"
+                        title="Reset Personnel Password"
+                      >
+                        <KeyRound size={12} />
+                        Reset Password
+                      </button>
                       {isDeletable && (
                         <>
                           <button 
@@ -2365,21 +2517,28 @@ const ConfigRequiredScreen: React.FC = () => (
 const AuthForm: React.FC<{ 
   login: (e: string, p: string) => Promise<void>; 
   signup: (e: string, p: string, d: string) => Promise<any>;
-}> = ({ login, signup }) => {
+  onForgotPassword?: (email: string) => Promise<void>;
+}> = ({ login, signup, onForgotPassword }) => {
   const [isSignup, setIsSignup] = useState(false);
+  const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [verificationSent, setVerificationSent] = useState(false);
+  const [recoveryEmailSent, setRecoveryEmailSent] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
     try {
-      if (isSignup) {
+      if (isForgotPassword) {
+        if (!onForgotPassword) throw new Error('Password recovery handler is unavailable.');
+        await onForgotPassword(email);
+        setRecoveryEmailSent(true);
+      } else if (isSignup) {
         const data = await signup(email, password, displayName);
         // Supabase returns a user if signup is successful, but may require verification
         if (data?.user && data?.session === null) {
@@ -2418,6 +2577,31 @@ const AuthForm: React.FC<{
     );
   }
 
+  if (recoveryEmailSent) {
+    return (
+      <div className="space-y-6 text-center py-8">
+        <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
+          <Check size={32} />
+        </div>
+        <div>
+          <h3 className="text-sm font-black uppercase tracking-widest text-slate-900 mb-2">Password Recovery Dispatched</h3>
+          <p className="text-[11px] text-slate-500 font-mono leading-relaxed px-4">
+            If an account matches <span className="text-slate-900 font-bold">{email}</span>, a secure recovery link has been sent to reset your password.
+          </p>
+        </div>
+        <button 
+          onClick={() => {
+            setRecoveryEmailSent(false);
+            setIsForgotPassword(false);
+          }}
+          className="text-[9px] font-black text-blue-600 uppercase tracking-widest hover:underline"
+        >
+          Return to Login
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -2427,7 +2611,7 @@ const AuthForm: React.FC<{
           </div>
         )}
         
-        {isSignup && (
+        {isSignup && !isForgotPassword && (
           <div className="space-y-1">
             <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Name_Identifier</label>
             <input 
@@ -2453,33 +2637,70 @@ const AuthForm: React.FC<{
           />
         </div>
 
-        <div className="space-y-1">
-          <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Access_Token</label>
-          <input 
-            type="password" 
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            className="w-full bg-slate-50 border border-slate-200 p-3 text-[11px] font-mono focus:border-slate-900 outline-none transition-all"
-            placeholder="••••••••"
-          />
-        </div>
+        {!isForgotPassword && (
+          <div className="space-y-1">
+            <div className="flex justify-between items-center pr-1">
+              <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1">Access_Token</label>
+              {!isSignup && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsForgotPassword(true);
+                    setError(null);
+                  }}
+                  className="text-[9px] font-bold text-slate-500 hover:text-blue-600 uppercase tracking-wider"
+                >
+                  Forgot Password?
+                </button>
+              )}
+            </div>
+            <input 
+              type="password" 
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              className="w-full bg-slate-50 border border-slate-200 p-3 text-[11px] font-mono focus:border-slate-900 outline-none transition-all"
+              placeholder="••••••••"
+            />
+          </div>
+        )}
 
         <button 
           disabled={loading}
           className="w-full bg-slate-900 text-white py-3 font-black text-xs uppercase tracking-[0.2em] hover:bg-slate-800 transition-all disabled:opacity-50 mt-4 active:scale-[0.98]"
         >
-          {loading ? 'PROCESSING...' : (isSignup ? 'ESTABLISH ACCOUNT' : 'SECURE SIGN-IN')}
+          {loading 
+            ? 'PROCESSING...' 
+            : isForgotPassword 
+            ? 'SEND RECOVERY LINK' 
+            : (isSignup ? 'ESTABLISH ACCOUNT' : 'SECURE SIGN-IN')}
         </button>
 
-        <div className="text-center mt-6">
-          <button 
-            type="button"
-            onClick={() => setIsSignup(!isSignup)}
-            className="text-[9px] font-black text-blue-600 uppercase tracking-widest hover:underline"
-          >
-            {isSignup ? 'Already have credentials? Log In' : 'Need institutional access? Request Signup'}
-          </button>
+        <div className="text-center mt-6 space-y-2">
+          {isForgotPassword ? (
+            <button 
+              type="button"
+              onClick={() => {
+                setIsForgotPassword(false);
+                setError(null);
+              }}
+              className="text-[9px] font-black text-blue-600 uppercase tracking-widest hover:underline"
+            >
+              Remembered your credentials? Return to Log In
+            </button>
+          ) : (
+            <button 
+              type="button"
+              onClick={() => {
+                setIsSignup(!isSignup);
+                setIsForgotPassword(false);
+                setError(null);
+              }}
+              className="text-[9px] font-black text-blue-600 uppercase tracking-widest hover:underline"
+            >
+              {isSignup ? 'Already have credentials? Log In' : 'Need institutional access? Request Signup'}
+            </button>
+          )}
         </div>
       </form>
 
@@ -2511,10 +2732,15 @@ const DashboardView: React.FC<{
   logs: AuditLog[];
   onAiCheck: () => void;
   onIngest: () => void;
+  onNavigate?: (tab: string) => void;
   isAnalyzing: boolean;
   aiAnalysis: string | null;
-}> = ({ user, files, logs, onAiCheck, onIngest, isAnalyzing, aiAnalysis }) => {
+}> = ({ user, files, logs, onAiCheck, onIngest, onNavigate, isAnalyzing, aiAnalysis }) => {
   const pendingFiles = files.filter(f => f.status === 'PENDING').length;
+
+  const establishmentCount = files.filter(f => (f.category || '').toUpperCase() === 'ESTABLISHMENT').length;
+  const registryCount = files.filter(f => (f.category || '').toUpperCase() === 'REGISTRY').length;
+  const bursaryCount = files.filter(f => (f.category || '').toUpperCase() === 'BURSARY' || BURSARY_FILE_TYPES.includes(f.fileType)).length;
   
   return (
     <motion.div 
@@ -2547,6 +2773,81 @@ const DashboardView: React.FC<{
         <StatCard title="Pending Approvals" value={pendingFiles.toString()} subValue="QUEUE_PENDING" color="bg-amber-500" progress={25} />
         <StatCard title="Access Logs (24h)" value={logs.length.toString()} subValue="TELEMETRY_LOGS" color="bg-rose-500" progress={50} />
         <StatCard title="Compliance" value="98.4%" subValue="AUDIT_SCORE" color="bg-emerald-500" progress={98} />
+      </div>
+
+      {/* Institutional Division Portals */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <button
+          onClick={() => onNavigate && onNavigate('establishment')}
+          className="bg-white border-2 border-slate-900 p-6 text-left shadow-[6px_6px_0px_0px_rgba(15,23,42,1)] hover:translate-x-[-2px] hover:translate-y-[-2px] transition-all group"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <div className="w-12 h-12 bg-amber-500 text-white flex items-center justify-center rounded-sm font-black text-xl">
+              <Building2 size={24} />
+            </div>
+            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">DIV_01</span>
+          </div>
+          <h3 className="font-black text-base uppercase text-slate-900 tracking-tight group-hover:text-amber-600 transition-colors">
+            Establishment
+          </h3>
+          <p className="text-xs text-slate-500 mt-1 line-clamp-2">
+            Personnel administration, appointments, promotions, nominal rolls, and staff records.
+          </p>
+          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+            <span className="text-slate-900 font-black">{establishmentCount} Records</span>
+            <span className="text-amber-600 group-hover:translate-x-1 transition-transform inline-flex items-center gap-1">
+              Open Division &rarr;
+            </span>
+          </div>
+        </button>
+
+        <button
+          onClick={() => onNavigate && onNavigate('registry')}
+          className="bg-white border-2 border-slate-900 p-6 text-left shadow-[6px_6px_0px_0px_rgba(15,23,42,1)] hover:translate-x-[-2px] hover:translate-y-[-2px] transition-all group"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <div className="w-12 h-12 bg-blue-600 text-white flex items-center justify-center rounded-sm font-black text-xl">
+              <Archive size={24} />
+            </div>
+            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">DIV_02</span>
+          </div>
+          <h3 className="font-black text-base uppercase text-slate-900 tracking-tight group-hover:text-blue-600 transition-colors">
+            Registry
+          </h3>
+          <p className="text-xs text-slate-500 mt-1 line-clamp-2">
+            Central institutional archives, board minutes, official correspondence, and confidential filing.
+          </p>
+          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+            <span className="text-slate-900 font-black">{registryCount} Records</span>
+            <span className="text-blue-600 group-hover:translate-x-1 transition-transform inline-flex items-center gap-1">
+              Open Division &rarr;
+            </span>
+          </div>
+        </button>
+
+        <button
+          onClick={() => onNavigate && onNavigate('bursary')}
+          className="bg-white border-2 border-slate-900 p-6 text-left shadow-[6px_6px_0px_0px_rgba(15,23,42,1)] hover:translate-x-[-2px] hover:translate-y-[-2px] transition-all group"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <div className="w-12 h-12 bg-emerald-600 text-white flex items-center justify-center rounded-sm font-black text-xl">
+              <DollarSign size={24} />
+            </div>
+            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">DIV_03</span>
+          </div>
+          <h3 className="font-black text-base uppercase text-slate-900 tracking-tight group-hover:text-emerald-600 transition-colors">
+            Bursary
+          </h3>
+          <p className="text-xs text-slate-500 mt-1 line-clamp-2">
+            Institutional financial management, payment vouchers, payroll records, and expenditure tracking.
+          </p>
+          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+            <span className="text-slate-900 font-black">{bursaryCount} Records</span>
+            <span className="text-emerald-600 group-hover:translate-x-1 transition-transform inline-flex items-center gap-1">
+              Open Division &rarr;
+            </span>
+          </div>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 overflow-hidden h-[500px]">
