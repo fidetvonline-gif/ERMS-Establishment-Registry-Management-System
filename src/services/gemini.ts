@@ -1,11 +1,37 @@
 import { GoogleGenAI } from "@google/genai";
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+let genAIInstance: GoogleGenAI | null = null;
+
+function getGenAI(): GoogleGenAI | null {
+  const apiKey = 
+    (typeof process !== 'undefined' && process.env?.GEMINI_API_KEY) || 
+    (import.meta as any).env?.VITE_GEMINI_API_KEY || 
+    '';
+    
+  if (!apiKey || apiKey.trim() === '') {
+    return null;
+  }
+  
+  if (!genAIInstance) {
+    try {
+      genAIInstance = new GoogleGenAI({ apiKey });
+    } catch (e) {
+      console.warn("Failed to initialize GoogleGenAI client:", e);
+      return null;
+    }
+  }
+  return genAIInstance;
+}
 
 export async function analyzeDocumentCompliance(content: string) {
   try {
+    const ai = getGenAI();
+    if (!ai) {
+      return "Automated compliance check is currently inactive (GEMINI_API_KEY is not configured in environment variables).";
+    }
+
     const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview",
+      model: "gemini-2.5-flash",
       contents: `
         Analyze the following institutional document metadata for governance compliance.
         Check for:
@@ -26,3 +52,4 @@ export async function analyzeDocumentCompliance(content: string) {
     return "Unable to perform automated compliance check at this time.";
   }
 }
+

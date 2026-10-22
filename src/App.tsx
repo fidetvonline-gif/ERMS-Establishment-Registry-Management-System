@@ -298,12 +298,24 @@ export default function App() {
           </div>
 
           <div className="space-y-4">
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Instructions</p>
-            <ol className="text-xs space-y-2 text-slate-600 list-decimal pl-4">
-              <li>Open the <span className="font-bold text-slate-900 italic">Secrets</span> menu in the sidebar.</li>
-              <li>Add <code className="bg-slate-100 px-1 font-bold">VITE_SUPABASE_URL</code> and <code className="bg-slate-100 px-1 font-bold">VITE_SUPABASE_ANON_KEY</code>.</li>
-              <li>Refresh the application to synchronize the handshake.</li>
-            </ol>
+            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Configuration Guide</p>
+            <div className="space-y-3 text-xs text-slate-600">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-sm">
+                <p className="font-bold text-slate-900 mb-1">For Vercel Deployment:</p>
+                <ol className="list-decimal pl-4 space-y-1 text-[11px]">
+                  <li>Navigate to your project in <span className="font-semibold text-slate-800">Vercel &gt; Settings &gt; Environment Variables</span>.</li>
+                  <li>Add <code className="bg-slate-200/80 px-1 py-0.5 rounded font-bold text-slate-800">VITE_SUPABASE_URL</code> with your Supabase Project URL.</li>
+                  <li>Add <code className="bg-slate-200/80 px-1 py-0.5 rounded font-bold text-slate-800">VITE_SUPABASE_ANON_KEY</code> with your Supabase Anon API key.</li>
+                  <li>Go to <span className="font-semibold text-slate-800">Deployments &gt; Redeploy</span> (Vite bundles these at build time).</li>
+                </ol>
+              </div>
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-sm">
+                <p className="font-bold text-slate-900 mb-1">For Local / AI Studio Development:</p>
+                <p className="text-[11px]">
+                  Add both variables in your <code className="bg-slate-200/80 px-1 py-0.5 rounded font-bold text-slate-800">.env</code> file or the Secrets panel and reload the page.
+                </p>
+              </div>
+            </div>
           </div>
         </motion.div>
       </div>
