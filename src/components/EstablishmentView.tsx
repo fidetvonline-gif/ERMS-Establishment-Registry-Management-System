@@ -163,6 +163,36 @@ export const EstablishmentView: React.FC<EstablishmentViewProps> = ({
         </div>
       </div>
 
+      {/* Workforce Analytics & Retirement Forecasting (Item 4) */}
+      <div className="bg-slate-900 text-white p-6 border-2 border-slate-900 shadow-[8px_8px_0px_0px_rgba(217,119,6,0.3)] flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+        <div>
+          <div className="flex items-center gap-2 text-amber-400 font-mono text-[10px] uppercase tracking-widest mb-1">
+            <Users size={14} /> Predictive Workforce &amp; Succession Intelligence
+          </div>
+          <h3 className="text-xl font-black uppercase tracking-tight">Establishment Retirement Forecasting (5-Year Horizon)</h3>
+          <p className="text-xs text-slate-400 mt-1">Automated algorithmic modeling for institutional continuity and succession planning.</p>
+        </div>
+        <div className="flex items-center gap-6 bg-slate-950 p-4 border border-slate-800">
+          <div className="text-center px-4 border-r border-slate-800">
+            <span className="text-2xl font-black text-amber-400">
+              {staffProfiles.filter(s => {
+                if (!s.retirementDate) return false;
+                const now = new Date();
+                const fiveYears = new Date();
+                fiveYears.setFullYear(now.getFullYear() + 5);
+                const ret = new Date(s.retirementDate);
+                return ret >= now && ret <= fiveYears;
+              }).length}
+            </span>
+            <span className="block text-[9px] font-mono uppercase text-slate-400">Retiring in &le; 5 Yrs</span>
+          </div>
+          <div className="text-center px-2">
+            <span className="text-2xl font-black text-emerald-400">{totalStaff}</span>
+            <span className="block text-[9px] font-mono uppercase text-slate-400">Total Indexed</span>
+          </div>
+        </div>
+      </div>
+
       {/* Filters Bar */}
       <div className="bg-white border border-slate-200 p-4 shadow-sm flex flex-col md:flex-row gap-3 items-center justify-between">
         <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-2 rounded-sm w-full md:w-80">

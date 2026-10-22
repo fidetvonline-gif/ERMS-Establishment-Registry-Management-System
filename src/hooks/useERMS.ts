@@ -531,16 +531,17 @@ export function useERMS() {
       .select('*')
       .order('created_at', { ascending: false });
 
-    if (user.role === 'REGISTRAR') {
+    const userDept = (user.department || user.teamId || '').toUpperCase();
+
+    if (user.role === 'SUPER_ADMIN' || user.role === 'AUDITOR') {
+      // Super admin and auditor have universal/audit access
+    } else if (user.role === 'REGISTRAR' || userDept === 'REGISTRY') {
       queryBuilder = queryBuilder.eq('category', 'REGISTRY');
-      if (user.department) queryBuilder = queryBuilder.eq('department', user.department);
-    } else if (user.role === 'ESTABLISHMENT_OFFICER') {
+    } else if (user.role === 'ESTABLISHMENT_OFFICER' || userDept === 'ESTABLISHMENT') {
       queryBuilder = queryBuilder.eq('category', 'ESTABLISHMENT');
-      if (user.department) queryBuilder = queryBuilder.eq('department', user.department);
-    } else if (user.role === 'BURSARY_OFFICER') {
+    } else if (user.role === 'BURSAR' || user.role === 'BURSARY_OFFICER' || user.role === 'ACCOUNTS_OFFICER' || userDept === 'BURSARY') {
       queryBuilder = queryBuilder.eq('category', 'BURSARY');
-      if (user.department) queryBuilder = queryBuilder.eq('department', user.department);
-    } else if (user.role !== 'SUPER_ADMIN' && user.role !== 'AUDITOR') {
+    } else {
       queryBuilder = queryBuilder.eq('owner_id', user.uid);
     }
 
